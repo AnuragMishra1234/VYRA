@@ -49,7 +49,7 @@ export default function PrototypeView({
       />
 
       {/* 2. Main Workspace Container with Generous Spacing */}
-      <main className="flex-1 max-w-[1720px] w-full mx-auto px-6 sm:px-10 py-6 sm:py-8 space-y-6 sm:space-y-8">
+      <main className="flex-1 max-w-[1720px] w-full mx-auto px-4 sm:px-8 lg:px-10 py-5 sm:py-8 space-y-6 sm:space-y-8">
         {/* Backend API Error Banner if offline */}
         {apiError && (
           <div className="bg-rose-950/80 border border-rose-800 text-rose-200 px-6 py-3.5 rounded-2xl flex items-center justify-between text-xs font-mono shadow-lg">
@@ -84,7 +84,7 @@ export default function PrototypeView({
 
         {/* 4. Workspace View Filter Tabs (Giving user freedom to focus or view panoramic) */}
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-800/80 pb-4">
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {[
               { id: 'panoramic', label: 'Panoramic Workspace', icon: LayoutGrid },
               { id: 'map', label: 'Geodetic Map Focus', icon: Compass },
@@ -97,13 +97,13 @@ export default function PrototypeView({
                 <button
                   key={tab.id}
                   onClick={() => setWorkspaceMode(tab.id)}
-                  className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-mono font-medium transition ${
+                  className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-mono font-medium transition whitespace-nowrap ${
                     isActive
                       ? 'bg-blue-600 text-white shadow-lg shadow-blue-600/30'
                       : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 hover:bg-slate-800 border border-slate-800/80'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
                   <span>{tab.label}</span>
                 </button>
               );

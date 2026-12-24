@@ -30,19 +30,19 @@ export default function ValidatedResultsSection({ onOpenResearchModal }) {
   const table7 = masterResults?.table7_statistical_significance || FALLBACK_MASTER_RESULTS.table7_statistical_significance;
 
   return (
-    <section id="results" className="py-24 bg-[#080d18] border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="results" className="py-20 lg:py-24 bg-[#080d18] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-emerald-400 tracking-widest mb-3">
             <Award className="w-3.5 h-3.5" />
             <span>Empirical Validation &amp; Statistical Significance</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Validated Results. <br />
             <span className="text-slate-400">Zero Synthetic Claims.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             Rigorous experimental benchmark on held-out test split <strong className="text-slate-200">V-S3a</strong> (24,621 epochs, 2,462.0 s drive)
             under 20 controlled software degradation sweeps (2.0s – 30.0s).
           </p>
@@ -191,12 +191,12 @@ export default function ValidatedResultsSection({ onOpenResearchModal }) {
                             isVyra ? 'bg-blue-950/30 text-white font-bold' : ''
                           }`}
                         >
-                          <td className="py-2 px-3 whitespace-nowrap font-bold text-cyan-400">{row['Duration T (s)'] ?? row['Duration T'] ?? '—'}</td>
+                          <td className="py-2 px-3 whitespace-nowrap font-bold text-cyan-400">{row['Outage Duration (s)'] ?? row['Duration T (s)'] ?? row['Duration T'] ?? '—'}</td>
                           <td className="py-2 px-3 whitespace-nowrap">{row['Policy']}</td>
                           <td className="py-2 px-3 whitespace-nowrap">{numFixed(row['Outage ATE (m)'], 3)}</td>
                           <td className="py-2 px-3 whitespace-nowrap">{numFixed(row['Outage RMSE (m)'], 3)}</td>
                           <td className="py-2 px-3 whitespace-nowrap">{numFixed(row['Peak Error (m)'], 2)}</td>
-                          <td className="py-2 px-3 whitespace-nowrap">{numFixed(row['Violations > 5m (%)'], 1)}%</td>
+                          <td className="py-2 px-3 whitespace-nowrap">{numFixed(row['Violation Rate (%)'] ?? row['Violations > 5m (%)'], 1)}%</td>
                         </tr>
                       );
                     })}

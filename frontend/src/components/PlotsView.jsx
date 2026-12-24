@@ -97,15 +97,28 @@ export default function PlotsView({ history = [] }) {
       console.warn('Plotly rendering warning:', err);
       setHasPlotError(true);
     }
-
-    return () => {
-      if (plotContainerRef.current) {
-        try {
-          Plotly.purge(plotContainerRef.current);
-        } catch {}
-      }
-    };
   }, [history, hasPlotError]);
+
+  // ResizeObserver & Unmount-only purge (prevents 10 Hz destroy/recreate flicker)
+  useEffect(() => {
+    const el = plotContainerRef.current;
+    if (!el) return;
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      ro = new ResizeObserver(() => {
+        try {
+          if (el && el.data) Plotly.Plots.resize(el);
+        } catch {}
+      });
+      ro.observe(el);
+    }
+    return () => {
+      if (ro) ro.disconnect();
+      try {
+        Plotly.purge(el);
+      } catch {}
+    };
+  }, []);
 
   return (
     <div className="bg-[#0b101f]/80 backdrop-blur border border-slate-800/80 rounded-2xl p-5 shadow-2xl flex flex-col gap-3">

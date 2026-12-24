@@ -30,7 +30,7 @@ export default function LandingPage({
   };
 
   return (
-    <div className="bg-[#060911] text-slate-100 min-h-screen selection:bg-blue-600 selection:text-white font-sans antialiased overflow-x-hidden">
+    <div className="bg-[#060911] text-slate-100 min-h-screen selection:bg-blue-600 selection:text-white font-sans antialiased overflow-x-clip">
       {/* Fixed Sticky Header Navbar */}
       <LandingNavbar
         activeView="landing"
@@ -83,7 +83,7 @@ export default function LandingPage({
 
       {/* 13. Call to Action Section (Transition to Live Prototype) */}
       <section className="py-24 bg-gradient-to-b from-[#060911] to-[#0b101f] border-t border-slate-800 text-center relative">
-        <div className="max-w-4xl mx-auto px-6">
+        <div className="max-w-5xl mx-auto px-5 sm:px-8 lg:px-12">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-cyan-400 tracking-widest mb-4">
             <Compass className="w-3.5 h-3.5" />
             <span>Interactive Verification</span>
@@ -93,7 +93,7 @@ export default function LandingPage({
             Experience the Live Prototype.
           </h2>
 
-          <p className="text-slate-400 text-sm sm:text-base max-w-2xl mx-auto mb-10 leading-relaxed font-normal">
+          <p className="text-slate-300 text-sm sm:text-base max-w-2xl mx-auto mb-10 leading-relaxed font-normal">
             Step directly into the research demonstration dashboard. Replay the 24,621 recorded epochs
             with live geodetic mapping, real-time candidate error forecasts, and authentic policy arbitration.
           </p>
@@ -136,6 +136,9 @@ export default function LandingPage({
       <LandingFooter
         onViewChange={(v) => {
           if (v === 'prototype') onLaunchPrototype();
+          else if (v === 'live-navigation' && onLaunchLiveNavigation) onLaunchLiveNavigation();
+          else if (v === 'try-live' && onLaunchTryLive) onLaunchTryLive();
+          else if (v === 'landing') window.scrollTo({ top: 0, behavior: 'smooth' });
         }}
         onOpenResearchModal={onOpenResearchModal}
       />

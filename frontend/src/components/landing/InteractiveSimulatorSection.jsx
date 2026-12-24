@@ -91,22 +91,22 @@ export default function InteractiveSimulatorSection() {
   }, [speedKmh, outageDuration, scenarioPreset, v_ms]);
 
   return (
-    <section id="simulator" className="py-24 bg-[#070b14] border-b border-slate-800/80 relative overflow-hidden">
+    <section id="simulator" className="py-20 lg:py-24 bg-[#070b14] border-b border-slate-800/80 relative overflow-hidden">
       {/* Background radial glow */}
       <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[700px] h-[400px] bg-blue-600/5 rounded-full blur-3xl pointer-events-none" />
 
-      <div className="max-w-6xl mx-auto px-6 relative z-10">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12 relative z-10">
         {/* Section Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-cyan-400 tracking-widest mb-3">
             <Sliders className="w-3.5 h-3.5" />
             <span>Interactive Mathematics Sandbox</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Test the Mathematics. <br />
             <span className="text-slate-400">Live DR Survivability Calculator.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             Directly manipulate vehicle speed and outage duration to see the 4th-order covariance expansion
             and closed-form bi-quadratic survivable duration <code className="text-cyan-300 font-mono">T_surv</code> computed
             in real time.

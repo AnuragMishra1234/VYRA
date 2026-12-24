@@ -33,8 +33,20 @@ logger = logging.getLogger("vyra.try_live")
 
 
 def get_local_lan_ips() -> List[str]:
-    """Discover host machine local LAN IPv4 addresses."""
+    """Discover host machine local LAN IPv4 addresses, prioritizing primary Wi-Fi/LAN adapters."""
     ips: List[str] = []
+    virtual_ips: List[str] = []
+
+    def _classify_and_add(ip: str):
+        if not ip or ip.startswith("127.") or ip.startswith("169.254."):
+            return
+        # Deprioritize common virtual adapter subnets (VirtualBox Host-Only, Docker bridge)
+        if ip.startswith("192.168.56.") or ip.startswith("172.17."):
+            if ip not in virtual_ips and ip not in ips:
+                virtual_ips.append(ip)
+        elif ip not in ips:
+            ips.append(ip)
+
     # 1. Primary outgoing interface probe (UDP connect to public resolver; no packets sent)
     try:
         s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
@@ -42,8 +54,7 @@ def get_local_lan_ips() -> List[str]:
         s.connect(("8.8.8.8", 80))
         primary_ip = s.getsockname()[0]
         s.close()
-        if primary_ip and not primary_ip.startswith("127."):
-            ips.append(primary_ip)
+        _classify_and_add(primary_ip)
     except Exception:
         pass
 
@@ -51,14 +62,14 @@ def get_local_lan_ips() -> List[str]:
     try:
         hostname = socket.gethostname()
         for ip in socket.gethostbyname_ex(hostname)[2]:
-            if not ip.startswith("127.") and ip not in ips:
-                ips.append(ip)
+            _classify_and_add(ip)
     except Exception:
         pass
 
-    if not ips:
-        ips.append("127.0.0.1")
-    return ips
+    combined = ips + virtual_ips
+    if not combined:
+        combined.append("127.0.0.1")
+    return combined
 
 
 class TryLiveSession:
@@ -87,11 +98,13 @@ class TryLiveSession:
 
         # GPS & Motion trackers
         self.last_gps_fix_time: Optional[float] = None
+        self.last_gps_sensor_ts_ms: Optional[float] = None
         self.last_gps_coord: Optional[Dict[str, float]] = None
         self.last_reported_accuracy: Optional[float] = None
         self.gps_status = "UNAVAILABLE"  # AVAILABLE, WEAK, UPDATE_DELAYED, UNAVAILABLE
         self.motion_status = "IDLE"      # ACTIVE, IDLE, UNAVAILABLE
         self.motion_activity = "UNKNOWN" # STATIONARY, WALKING, IN_MOTION, UNKNOWN
+        self.simulated_outage_until: float = 0.0
 
         # Experimental phone DR accumulator (relative step/integrated displacement)
         self.phone_dr_position: Optional[Dict[str, float]] = None
@@ -147,6 +160,8 @@ class TryLiveSession:
     def evaluate_gps_health(self) -> str:
         """Evaluate real GPS status based on timestamps and reported accuracy."""
         now = time.time()
+        if now < self.simulated_outage_until:
+            return "UNAVAILABLE"
         if self.last_gps_fix_time is None:
             return "UNAVAILABLE"
 
@@ -288,7 +303,7 @@ class TryLiveService:
                     session.gps_status = current_gps
 
                     # Check if transitioned to UPDATE_DELAYED or UNAVAILABLE
-                    if prev_gps == "AVAILABLE" and current_gps in ("UPDATE_DELAYED", "UNAVAILABLE"):
+                    if prev_gps in ("AVAILABLE", "WEAK") and current_gps in ("UPDATE_DELAYED", "UNAVAILABLE"):
                         session.record_event(
                             category="DEGRADATION",
                             level="warning",
@@ -300,6 +315,21 @@ class TryLiveService:
                         session.current_decision = session.compute_vyra_decision(
                             current_gps, session.last_reported_accuracy
                         )
+                        session.previous_mode = session.current_decision.selected_mode
+                        await self.broadcast_to_laptop(session)
+
+                    elif prev_gps == "UPDATE_DELAYED" and current_gps == "UNAVAILABLE":
+                        session.record_event(
+                            category="DEGRADATION",
+                            level="critical",
+                            title="GPS Signal Unavailable",
+                            description="No GPS fix received for > 6.0s. Relying on movement-based navigation.",
+                            details={"previous_status": prev_gps, "current_status": current_gps},
+                        )
+                        session.current_decision = session.compute_vyra_decision(
+                            current_gps, session.last_reported_accuracy
+                        )
+                        session.previous_mode = session.current_decision.selected_mode
                         await self.broadcast_to_laptop(session)
 
                     elif prev_gps in ("UPDATE_DELAYED", "UNAVAILABLE") and current_gps == "AVAILABLE":
@@ -313,6 +343,7 @@ class TryLiveService:
                         session.current_decision = session.compute_vyra_decision(
                             current_gps, session.last_reported_accuracy
                         )
+                        session.previous_mode = session.current_decision.selected_mode
                         await self.broadcast_to_laptop(session)
 
             except asyncio.CancelledError:
@@ -440,32 +471,46 @@ class TryLiveService:
         session.last_activity_time = now
         session.packet_times.append(now)
 
-        # Transition to STREAMING if first packet
-        if session.status in ("WAITING_FOR_PHONE", "CONNECTED"):
+        # Transition to STREAMING if first packet or reconnected
+        if session.status in ("WAITING_FOR_PHONE", "CONNECTED", "DISCONNECTED"):
             session.status = "STREAMING"
 
-        # 1. Process GPS Data
+        # 1. Process GPS Data (ignore simulated outage window and stale duplicate sensor timestamps)
         gps_valid = False
-        if payload.gps and payload.gps.latitude is not None and payload.gps.longitude is not None:
+        if (
+            now >= session.simulated_outage_until
+            and payload.gps
+            and payload.gps.latitude is not None
+            and payload.gps.longitude is not None
+        ):
             lat = float(payload.gps.latitude)
             lon = float(payload.gps.longitude)
-            # Coordinate range check
-            if -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and not (lat == 0.0 and lon == 0.0):
-                gps_valid = True
-                session.last_gps_fix_time = now
-                session.last_reported_accuracy = payload.gps.accuracy_m
-                session.last_gps_coord = {"lat": lat, "lon": lon}
+            # Coordinate range check (reject NaN/Inf/out-of-bounds/Null Island)
+            is_finite = math.isfinite(lat) and math.isfinite(lon)
+            if is_finite and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and not (lat == 0.0 and lon == 0.0):
+                sensor_ts = payload.gps.timestamp_ms
+                is_fresh_fix = (
+                    sensor_ts is None
+                    or session.last_gps_sensor_ts_ms is None
+                    or sensor_ts != session.last_gps_sensor_ts_ms
+                )
+                if is_fresh_fix:
+                    gps_valid = True
+                    session.last_gps_fix_time = now
+                    session.last_gps_sensor_ts_ms = sensor_ts
+                    session.last_reported_accuracy = payload.gps.accuracy_m
+                    session.last_gps_coord = {"lat": lat, "lon": lon}
 
-                if session.gps_status in ("UNAVAILABLE", "UPDATE_DELAYED", "WEAK"):
-                    # Check first fix event
-                    if len([e for e in session.events if e.category == "GPS_FIX"]) == 0:
-                        session.record_event(
-                            category="GPS_FIX",
-                            level="success",
-                            title="First GPS Fix Received",
-                            description=f"Lat {lat:.6f}, Lon {lon:.6f} with accuracy ±{payload.gps.accuracy_m or 5.0:.1f}m.",
-                            details={"lat": lat, "lon": lon, "accuracy_m": payload.gps.accuracy_m},
-                        )
+                    if session.gps_status in ("UNAVAILABLE", "UPDATE_DELAYED", "WEAK"):
+                        # Check first fix event
+                        if len([e for e in session.events if e.category == "GPS_FIX"]) == 0:
+                            session.record_event(
+                                category="GPS_FIX",
+                                level="success",
+                                title="First GPS Fix Received",
+                                description=f"Lat {lat:.6f}, Lon {lon:.6f} with accuracy ±{payload.gps.accuracy_m or 5.0:.1f}m.",
+                                details={"lat": lat, "lon": lon, "accuracy_m": payload.gps.accuracy_m},
+                            )
 
         session.gps_status = session.evaluate_gps_health()
 
@@ -538,11 +583,12 @@ class TryLiveService:
             session.laptop_connected = False
 
     async def handle_phone_control(self, session_id: str, action: str) -> SessionStatusResponse:
-        """Handle control action from phone: start, pause, stop, reset."""
+        """Handle control action from phone or dashboard: start, pause, stop, clear_trail, simulate_gps_outage."""
         session = self.get_session(session_id)
         if not session:
             session = TryLiveSession(session_id)
             self.sessions[session_id] = session
+            self.start_background_watcher()
 
         if action == "start":
             session.status = "STREAMING"
@@ -576,6 +622,26 @@ class TryLiveService:
                 title="Map Trail Cleared",
                 description="User cleared historical GPS breadcrumb path.",
             )
+        elif action == "simulate_gps_outage":
+            session.simulated_outage_until = time.time() + 10.0
+            session.gps_status = "UNAVAILABLE"
+            session.current_decision = session.compute_vyra_decision(
+                session.gps_status, session.last_reported_accuracy
+            )
+            session.previous_mode = session.current_decision.selected_mode
+            session.record_event(
+                category="DEGRADATION",
+                level="warning",
+                title="Simulated GPS Outage (10s)",
+                description="Operator triggered 10s GPS masking to verify VYRA DR fallback.",
+            )
+
+        # Forward start/pause/stop commands to connected phone WebSocket if present
+        if action in ("start", "pause", "stop") and session.phone_ws:
+            try:
+                await session.phone_ws.send_text(json.dumps({"type": "control", "action": action}))
+            except Exception as ex:
+                logger.debug("Failed forwarding control '%s' to phone: %s", action, ex)
 
         await self.broadcast_to_laptop(session)
         return session.to_status_response()

@@ -22,6 +22,7 @@ export default function MapView({ pathsData, telemetry }) {
   });
 
   const [autoFollow, setAutoFollow] = useState(true);
+  const [controlsOpenMobile, setControlsOpenMobile] = useState(false);
 
   // Initialize Leaflet Map
   useEffect(() => {
@@ -47,12 +48,28 @@ export default function MapView({ pathsData, telemetry }) {
           .addTo(map);
 
         mapInstanceRef.current = map;
+        setTimeout(() => {
+          try {
+            map.invalidateSize();
+          } catch {}
+        }, 150);
       } catch (err) {
         console.warn('Leaflet map initialization warning:', err);
       }
     }
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        try {
+          mapInstanceRef.current?.invalidateSize();
+        } catch {}
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     return () => {
+      if (resizeObserver) resizeObserver.disconnect();
       // Map cleanup on unmount
       if (mapInstanceRef.current) {
         try {
@@ -233,12 +250,25 @@ export default function MapView({ pathsData, telemetry }) {
   };
 
   return (
-    <div className="relative w-full h-full min-h-[460px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 shadow-inner flex flex-col">
+    <div className="relative w-full h-full min-h-[360px] sm:min-h-[460px] rounded-xl overflow-hidden border border-slate-800 bg-slate-950 shadow-inner flex flex-col">
       {/* Map Canvas */}
       <div ref={mapContainerRef} className="w-full h-full flex-1 z-0" />
 
+      {/* Mobile Layer Toggle Button (prevents overlap with top-right Tracking toggle on < 640px) */}
+      <button
+        onClick={() => setControlsOpenMobile((prev) => !prev)}
+        className="sm:hidden absolute top-3 left-3 z-10 px-2.5 py-1.5 rounded-lg bg-slate-900/90 backdrop-blur border border-slate-700 text-xs font-medium text-slate-200 flex items-center gap-1.5 shadow-lg"
+      >
+        <Layers className="w-3.5 h-3.5 text-blue-400" />
+        <span>{controlsOpenMobile ? 'Hide Layers' : 'Layers'}</span>
+      </button>
+
       {/* Map Control Bar Overlay */}
-      <div className="absolute top-3 left-3 z-10 bg-slate-900/90 backdrop-blur border border-slate-800 rounded-lg p-2.5 shadow-xl text-xs flex flex-col gap-2.5">
+      <div
+        className={`${
+          controlsOpenMobile ? 'flex' : 'hidden sm:flex'
+        } absolute top-14 sm:top-3 left-3 z-10 bg-slate-900/90 backdrop-blur border border-slate-800 rounded-lg p-2.5 shadow-xl text-xs flex-col gap-2.5 max-w-[calc(100%-24px)] sm:max-w-[270px]`}
+      >
         {/* Basemap Style Switcher (Zero API key required) */}
         <div>
           <div className="flex items-center gap-1.5 font-bold text-slate-200 uppercase tracking-wider text-[11px] pb-1 border-b border-slate-800">

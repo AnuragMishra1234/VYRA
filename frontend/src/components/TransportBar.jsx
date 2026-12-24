@@ -25,9 +25,9 @@ export default function TransportBar({
 
   return (
     <div className="bg-[#0b101f]/80 backdrop-blur-xl border border-slate-800/80 rounded-2xl p-4 sm:p-5 shadow-2xl transition hover:border-slate-700/80">
-      <div className="flex flex-col lg:flex-row items-center justify-between gap-6">
+      <div className="flex flex-col xl:flex-row items-stretch xl:items-center justify-between gap-4 xl:gap-6">
         {/* Controls: Play/Pause, Step, Reset, Speed */}
-        <div className="flex items-center gap-3 w-full lg:w-auto justify-between lg:justify-start">
+        <div className="flex flex-wrap items-center gap-3 w-full xl:w-auto justify-between sm:justify-start">
           <div className="flex items-center gap-2">
             <button
               onClick={onReset}
@@ -49,7 +49,7 @@ export default function TransportBar({
             {isPlaying ? (
               <button
                 onClick={onPause}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold shadow-lg shadow-amber-600/30 transition text-xs font-mono tracking-wider"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white font-bold shadow-lg shadow-amber-600/30 transition text-xs font-mono tracking-wider whitespace-nowrap"
                 title="Pause Replay"
               >
                 <Pause className="w-4 h-4 fill-current" />
@@ -58,7 +58,7 @@ export default function TransportBar({
             ) : (
               <button
                 onClick={onPlay}
-                className="flex items-center gap-2 px-6 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold shadow-lg shadow-blue-600/30 transition text-xs font-mono tracking-wider"
+                className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-bold shadow-lg shadow-blue-600/30 transition text-xs font-mono tracking-wider whitespace-nowrap"
                 title="Start 10 Hz Continuous Telemetry Replay"
               >
                 <Play className="w-4 h-4 fill-current" />
@@ -77,13 +77,13 @@ export default function TransportBar({
           </div>
 
           {/* Speed Multipliers */}
-          <div className="flex items-center gap-1 bg-slate-950 p-1.5 rounded-xl border border-slate-800/80 text-xs">
+          <div className="flex flex-wrap items-center gap-1 bg-slate-950 p-1.5 rounded-xl border border-slate-800/80 text-xs">
             <FastForward className="w-3.5 h-3.5 text-slate-500 ml-1.5 hidden sm:inline" />
             {[0.5, 1.0, 2.0, 5.0, 10.0].map((rate) => (
               <button
                 key={rate}
                 onClick={() => onSpeedChange(rate)}
-                className={`px-2.5 py-1 rounded-lg font-mono text-xs font-medium transition ${
+                className={`px-2 py-1 rounded-lg font-mono text-xs font-medium transition ${
                   speedMultiplier === rate
                     ? 'bg-blue-600 text-white shadow-sm'
                     : 'text-slate-400 hover:text-slate-200 hover:bg-slate-900'
@@ -96,7 +96,7 @@ export default function TransportBar({
         </div>
 
         {/* Progress Timeline Slider & Numeric Clock */}
-        <div className="flex-1 w-full flex items-center gap-4">
+        <div className="flex-1 w-full flex flex-col sm:flex-row items-stretch sm:items-center gap-3 sm:gap-4">
           <div className="relative flex-1 flex items-center">
             <input
               type="range"
@@ -109,8 +109,8 @@ export default function TransportBar({
           </div>
 
           {/* Readout */}
-          <div className="flex items-center gap-2 font-mono text-xs text-slate-300 justify-end min-w-[200px] bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800">
-            <Clock className="w-3.5 h-3.5 text-blue-400" />
+          <div className="flex items-center justify-center sm:justify-end gap-2 font-mono text-xs text-slate-300 sm:min-w-[195px] bg-slate-950 px-3.5 py-2 rounded-xl border border-slate-800 whitespace-nowrap">
+            <Clock className="w-3.5 h-3.5 text-blue-400 shrink-0" />
             <span className="font-bold text-white text-sm">+{relativeTime}s</span>
             <span className="text-slate-500 text-[11px]">/ {totalSeconds}s</span>
             <span className="text-slate-500 text-[10px] hidden sm:inline">({progressPct}%)</span>

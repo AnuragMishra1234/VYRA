@@ -44,11 +44,13 @@ export default function TryLiveDashboard({
   // Session & Connection State
   const [session, setSession] = useState(null);
   const [sessionId, setSessionId] = useState('');
+  const [sessionError, setSessionError] = useState(null);
   const [qrDataUrl, setQrDataUrl] = useState('');
   const [selectedHost, setSelectedHost] = useState('');
   const [customHost, setCustomHost] = useState('');
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const lastTelemetryTsRef = useRef(null);
 
   // Live Telemetry & Decisions
   const [telemetry, setTelemetry] = useState(null);
@@ -74,32 +76,68 @@ export default function TryLiveDashboard({
   const [baseMapStyle, setBaseMapStyle] = useState('dark'); // 'dark', 'osm', 'satellite'
   const baseTileLayerRef = useRef(null);
 
-  // 1. Initialize Tracking Session on Mount
+  const buildMobileUrl = (hostOrOrigin, sid) => {
+    if (!hostOrOrigin || !sid) return '';
+    const trimmed = hostOrOrigin.trim().replace(/\/+$/, '');
+    if (trimmed.startsWith('http://') || trimmed.startsWith('https://')) {
+      return `${trimmed}/try-live/mobile?session=${sid}`;
+    }
+    const isHttps = typeof window !== 'undefined' && window.location.protocol === 'https:';
+    const port = typeof window !== 'undefined' && window.location.port
+      ? window.location.port
+      : (isHttps ? '' : '8000');
+    const portSuffix = port && port !== '80' && port !== '443' ? `:${port}` : '';
+    const proto = isHttps && trimmed === window.location.hostname ? 'https:' : 'http:';
+    return `${proto}//${trimmed}${portSuffix}/try-live/mobile?session=${sid}`;
+  };
+
+  // 1. Initialize Tracking Session on Mount (retries automatically if backend is waking up)
   useEffect(() => {
     let isMounted = true;
-    async function initSession() {
-      const port = window.location.port ? parseInt(window.location.port, 10) : 8000;
-      const res = await createTryLiveSession(port);
-      if (isMounted && res) {
-        setSession(res);
-        setSessionId(res.session_id);
+    let retryTimer = null;
 
-        const primary = res.local_ips && res.local_ips.length > 0 ? res.local_ips[0] : '127.0.0.1';
-        setSelectedHost(primary);
-        generateQr(primary, port, res.session_id);
+    async function initSession() {
+      const hostname = window.location.hostname;
+      const isLocalHost =
+        hostname === 'localhost' ||
+        hostname === '127.0.0.1' ||
+        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+      const isHostedPublic = window.location.protocol === 'https:' || !isLocalHost;
+      const port = window.location.port
+        ? parseInt(window.location.port, 10)
+        : (window.location.protocol === 'https:' ? 443 : 8000);
+
+      const res = await createTryLiveSession(port);
+      if (!isMounted) return;
+
+      if (!res || res.offline || !res.session_id) {
+        setSessionError(res?.error || 'Connecting to TRY-LIVE backend...');
+        retryTimer = setTimeout(initSession, 4000);
+        return;
       }
+
+      setSessionError(null);
+      setSession(res);
+      setSessionId(res.session_id);
+
+      const primary = isHostedPublic
+        ? window.location.origin
+        : (res.local_ips && res.local_ips.length > 0 ? res.local_ips[0] : window.location.hostname || '127.0.0.1');
+      setSelectedHost(primary);
+      generateQr(primary, res.session_id);
     }
+
     initSession();
     return () => {
       isMounted = false;
+      if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
 
   // 2. Generate QR Code when Host or Session changes
-  const generateQr = async (host, port, sid) => {
-    if (!sid) return;
-    const targetPort = port || (window.location.port ? parseInt(window.location.port, 10) : 8000);
-    const mobileUrl = `http://${host}:${targetPort}/try-live/mobile?session=${sid}`;
+  const generateQr = async (host, sid) => {
+    if (!sid || !host) return;
+    const mobileUrl = buildMobileUrl(host, sid);
     try {
       const url = await QRCode.toDataURL(mobileUrl, {
         width: 260,
@@ -117,21 +155,17 @@ export default function TryLiveDashboard({
 
   const handleHostChange = (newHost) => {
     setSelectedHost(newHost);
-    const port = window.location.port ? parseInt(window.location.port, 10) : 8000;
-    generateQr(newHost, port, sessionId);
+    generateQr(newHost, sessionId);
   };
 
   const handleCustomHostSubmit = (e) => {
     e.preventDefault();
     if (!customHost.trim()) return;
     setSelectedHost(customHost.trim());
-    const port = window.location.port ? parseInt(window.location.port, 10) : 8000;
-    generateQr(customHost.trim(), port, sessionId);
+    generateQr(customHost.trim(), sessionId);
   };
 
-  const activeMobileUrl = sessionId && selectedHost
-    ? `http://${selectedHost}:${window.location.port || 8000}/try-live/mobile?session=${sessionId}`
-    : '';
+  const activeMobileUrl = buildMobileUrl(selectedHost, sessionId);
 
   const handleCopyLink = () => {
     if (!activeMobileUrl) return;
@@ -140,48 +174,69 @@ export default function TryLiveDashboard({
     setTimeout(() => setCopyFeedback(false), 2000);
   };
 
-  // 3. Connect Laptop WebSocket Stream
+  // 3. Connect Laptop WebSocket Stream (with REST fallback poll when WS is reconnecting)
   useEffect(() => {
     if (!sessionId) return;
+
+    const applyStatusFrame = (data) => {
+      if (!data) return;
+      if (data.status) setSessionStatus(data.status);
+      if (data.gps_status) setGpsStatus(data.gps_status);
+      if (data.motion_status) setMotionStatus(data.motion_status);
+      if (data.packet_rate_hz !== undefined) setPacketRate(data.packet_rate_hz);
+      if (data.packet_count !== undefined) setPacketCount(data.packet_count);
+      if (data.decision) setDecision(data.decision);
+      if (data.decision?.motion_activity) setMotionActivity(data.decision.motion_activity);
+
+      if (data.latest_telemetry) {
+        setTelemetry(data.latest_telemetry);
+        const ts = data.latest_telemetry.timestamp;
+        if (data.latest_telemetry.coord && ts && ts !== lastTelemetryTsRef.current) {
+          lastTelemetryTsRef.current = ts;
+          const newLat = data.latest_telemetry.coord.lat;
+          const newLon = data.latest_telemetry.coord.lon;
+          setHistoryTrail((prev) => {
+            const last = prev[prev.length - 1];
+            if (last && last.lat === newLat && last.lon === newLon) {
+              return prev;
+            }
+            return [
+              ...prev.slice(-300),
+              {
+                lat: newLat,
+                lon: newLon,
+                mode: data.latest_telemetry.selected_mode || 'HYBRID',
+                accuracy_m: data.latest_telemetry.accuracy_m,
+                timestamp: ts,
+              },
+            ];
+          });
+        }
+      }
+
+      if (data.recent_events && data.recent_events.length > 0) {
+        setEvents(data.recent_events);
+      }
+    };
 
     const ws = createTryLiveWebSocket(
       sessionId,
       'laptop',
-      (data) => {
-        // Ingest SessionStatusResponse frame
-        if (data.status) setSessionStatus(data.status);
-        if (data.gps_status) setGpsStatus(data.gps_status);
-        if (data.motion_status) setMotionStatus(data.motion_status);
-        if (data.packet_rate_hz !== undefined) setPacketRate(data.packet_rate_hz);
-        if (data.packet_count !== undefined) setPacketCount(data.packet_count);
-        if (data.decision) setDecision(data.decision);
-        if (data.decision?.motion_activity) setMotionActivity(data.decision.motion_activity);
-
-        if (data.latest_telemetry) {
-          setTelemetry(data.latest_telemetry);
-          if (data.latest_telemetry.coord) {
-            setHistoryTrail((prev) => [
-              ...prev.slice(-300),
-              {
-                ...data.latest_telemetry.coord,
-                mode: data.latest_telemetry.selected_mode || 'HYBRID',
-                accuracy_m: data.latest_telemetry.accuracy_m,
-                timestamp: data.latest_telemetry.timestamp,
-              },
-            ]);
-          }
-        }
-
-        if (data.recent_events && data.recent_events.length > 0) {
-          setEvents(data.recent_events);
-        }
-      },
+      applyStatusFrame,
       () => setWsConnected(true),
       () => setWsConnected(false),
       () => setWsConnected(false)
     );
 
+    const pollTimer = setInterval(async () => {
+      if (!ws.isOpen()) {
+        const statusSnap = await fetchTryLiveStatus(sessionId);
+        if (statusSnap) applyStatusFrame(statusSnap);
+      }
+    }, 3000);
+
     return () => {
+      clearInterval(pollTimer);
       if (ws) ws.close();
     };
   }, [sessionId]);
@@ -205,12 +260,28 @@ export default function TryLiveDashboard({
         L.control.zoom({ position: 'bottomright' }).addTo(map);
 
         mapInstanceRef.current = map;
+        setTimeout(() => {
+          try {
+            map.invalidateSize();
+          } catch {}
+        }, 200);
       } catch (err) {
         console.warn('Leaflet initialization warning:', err);
       }
     }
 
+    let resizeObserver = null;
+    if (typeof ResizeObserver !== 'undefined' && mapContainerRef.current) {
+      resizeObserver = new ResizeObserver(() => {
+        try {
+          mapInstanceRef.current?.invalidateSize();
+        } catch {}
+      });
+      resizeObserver.observe(mapContainerRef.current);
+    }
+
     return () => {
+      if (resizeObserver) resizeObserver.disconnect();
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.remove();
@@ -371,7 +442,9 @@ export default function TryLiveDashboard({
         <div className="hidden md:flex items-center gap-3 font-mono text-xs">
           <div className="bg-slate-900 border border-slate-800 rounded-lg px-3 py-1.5 flex items-center gap-2">
             <span className="text-slate-400">SESSION:</span>
-            <span className="font-bold text-cyan-400">{sessionId || 'INITIALIZING'}</span>
+            <span className="font-bold text-cyan-400">
+              {sessionId || (sessionError ? 'CONNECTING...' : 'INITIALIZING')}
+            </span>
           </div>
 
           <div
@@ -380,6 +453,10 @@ export default function TryLiveDashboard({
                 ? 'bg-emerald-950/80 border-emerald-500/60 text-emerald-300'
                 : sessionStatus === 'CONNECTED'
                 ? 'bg-blue-950/80 border-blue-500/60 text-blue-300'
+                : sessionStatus === 'DISCONNECTED'
+                ? 'bg-rose-950/80 border-rose-500/60 text-rose-300'
+                : sessionStatus === 'PAUSED' || sessionStatus === 'STOPPED'
+                ? 'bg-slate-900 border-slate-700 text-slate-300'
                 : 'bg-amber-950/80 border-amber-500/60 text-amber-300 animate-pulse'
             }`}
           >
@@ -389,6 +466,12 @@ export default function TryLiveDashboard({
                 ? 'PHONE STREAMING'
                 : sessionStatus === 'CONNECTED'
                 ? 'PHONE PAIRED'
+                : sessionStatus === 'DISCONNECTED'
+                ? 'PHONE DISCONNECTED'
+                : sessionStatus === 'PAUSED'
+                ? 'STREAMING PAUSED'
+                : sessionStatus === 'STOPPED'
+                ? 'SESSION STOPPED'
                 : 'WAITING FOR PHONE'}
             </span>
             {packetRate > 0 && <span className="text-[10px]">({packetRate} Hz)</span>}
@@ -457,14 +540,26 @@ export default function TryLiveDashboard({
                   Open your camera or QR scanner on your Android phone while connected to the same Wi-Fi.
                 </p>
 
-                {/* Detected LAN IP Selector */}
-                {session?.local_ips && session.local_ips.length > 0 && (
+                {/* Detected LAN IP / Public Origin Selector */}
+                {sessionId && (
                   <div className="space-y-1.5 font-mono text-xs">
                     <span className="text-[10px] text-slate-400 uppercase block font-semibold">
                       Host IP Address:
                     </span>
                     <div className="flex flex-wrap gap-1.5">
-                      {session.local_ips.map((ip) => (
+                      {typeof window !== 'undefined' && window.location.protocol === 'https:' && (
+                        <button
+                          onClick={() => handleHostChange(window.location.origin)}
+                          className={`px-2.5 py-1 rounded text-[11px] transition ${
+                            selectedHost === window.location.origin
+                              ? 'bg-cyan-600 text-white font-bold border border-cyan-400'
+                              : 'bg-slate-900 text-slate-300 border border-slate-800 hover:border-slate-700'
+                          }`}
+                        >
+                          {window.location.hostname} (HTTPS)
+                        </button>
+                      )}
+                      {(session?.local_ips || []).map((ip) => (
                         <button
                           key={ip}
                           onClick={() => handleHostChange(ip)}

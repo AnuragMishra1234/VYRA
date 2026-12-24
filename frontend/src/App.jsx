@@ -216,29 +216,41 @@ export default function App() {
   const handleReset = async () => {
     setStatus('paused');
     setCurrentIndex(0);
-    const tel = getFallbackTelemetry(0);
-    setTelemetry(tel);
-    setHistory([tel]);
-    if (isConnected) {
-      try {
-        await sendPlaybackControl('reset');
-      } catch (err) {
-        console.warn(err);
+    if (!isConnected) {
+      const tel = getFallbackTelemetry(0);
+      setTelemetry(tel);
+      setHistory([tel]);
+      return;
+    }
+    try {
+      const res = await sendPlaybackControl('reset');
+      if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
+      if (res?.telemetry) {
+        setTelemetry(res.telemetry);
+        setHistory([res.telemetry]);
       }
+    } catch (err) {
+      console.warn(err);
     }
   };
 
   const handleSeek = async (idx) => {
     setCurrentIndex(idx);
-    const tel = getFallbackTelemetry(idx);
-    setTelemetry(tel);
-    setHistory((prev) => [...prev.slice(-150), tel]);
-    if (isConnected) {
-      try {
-        await sendPlaybackControl('seek', idx);
-      } catch (err) {
-        console.warn(err);
+    if (!isConnected) {
+      const tel = getFallbackTelemetry(idx);
+      setTelemetry(tel);
+      setHistory((prev) => [...prev.slice(-150), tel]);
+      return;
+    }
+    try {
+      const res = await sendPlaybackControl('seek', idx);
+      if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
+      if (res?.telemetry) {
+        setTelemetry(res.telemetry);
+        setHistory((prev) => [...prev.slice(-150), res.telemetry]);
       }
+    } catch (err) {
+      console.warn(err);
     }
   };
 

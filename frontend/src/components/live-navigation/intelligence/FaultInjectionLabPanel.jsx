@@ -156,7 +156,7 @@ export default function FaultInjectionLabPanel({
           {/* Severity Selector */}
           <div className="bg-slate-900/80 border border-slate-800 p-3 rounded-xl">
             <span className="text-[10px] font-mono text-slate-400 block mb-1.5">SEVERITY LEVEL</span>
-            <div className="grid grid-cols-3 gap-1">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1">
               {['LOW', 'MEDIUM', 'HIGH', 'CRITICAL'].map((lvl) => (
                 <button
                   key={lvl}

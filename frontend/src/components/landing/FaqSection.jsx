@@ -38,19 +38,19 @@ export default function FaqSection() {
   ];
 
   return (
-    <section id="faq" className="py-24 bg-[#080d18] border-b border-slate-800/80 relative">
-      <div className="max-w-5xl mx-auto px-6">
+    <section id="faq" className="py-20 lg:py-24 bg-[#080d18] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-blue-400 tracking-widest mb-3">
             <HelpCircle className="w-3.5 h-3.5" />
             <span>Frequently Asked Questions</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Research Insights. <br />
             <span className="text-slate-400">Deep Technical FAQ.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             Detailed mathematical and algorithmic clarifications addressing key design decisions,
             theoretical guarantees, and real-world deployment considerations.
           </p>

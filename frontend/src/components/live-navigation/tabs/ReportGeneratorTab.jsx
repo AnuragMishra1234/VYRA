@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import {
   FileText,
   Download,
@@ -29,6 +29,15 @@ export default function ReportGeneratorTab({ activeExperiment = null }) {
   );
   const [isGenerating, setIsGenerating] = useState(false);
   const [downloadSuccess, setDownloadSuccess] = useState(false);
+
+  useEffect(() => {
+    if (!activeExperiment) return;
+    if (activeExperiment.id) setExperimentId(activeExperiment.id);
+    if (activeExperiment.scenario) setScenarioName(activeExperiment.scenario);
+    if (activeExperiment.outageDuration !== undefined) {
+      setOutageDuration(activeExperiment.outageDuration);
+    }
+  }, [activeExperiment]);
 
   const handleGeneratePdf = async () => {
     setIsGenerating(true);

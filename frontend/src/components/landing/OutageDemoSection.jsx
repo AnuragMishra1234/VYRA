@@ -74,19 +74,19 @@ export default function OutageDemoSection() {
   const current = demoPhases[phaseIndex];
 
   return (
-    <section id="demo" className="py-24 bg-[#060911] border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="demo" className="py-20 lg:py-24 bg-[#060911] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-purple-400 tracking-widest mb-3">
             <Play className="w-3.5 h-3.5" />
             <span>Cinematic Scenario Stepper</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Outage Lifecycle Demo. <br />
             <span className="text-slate-400">Watch VYRA Adapt.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             Step through a typical degradation sequence: from nominal driving, through multi-path noise,
             sudden total tunnel outage, and post-outage filter re-convergence.
           </p>

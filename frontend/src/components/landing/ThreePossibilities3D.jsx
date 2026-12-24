@@ -58,19 +58,19 @@ export default function ThreePossibilities3D() {
   const active = branches.find((b) => b.id === selectedBranch) || branches[1];
 
   return (
-    <section id="branches" className="py-24 bg-[#060911] border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="branches" className="py-20 lg:py-24 bg-[#060911] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-cyan-400 tracking-widest mb-3">
             <GitBranch className="w-3.5 h-3.5" />
             <span>Counterfactual Decision Modeling</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Three Future Paths. <br />
             <span className="text-slate-400">One Resilient Choice.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             At decision time t, the future consequences of every candidate action are evaluated
             concurrently across lookahead horizon τ = 3.0s.
           </p>
@@ -148,35 +148,35 @@ export default function ThreePossibilities3D() {
               </div>
 
               {/* Data attributes grid */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs font-mono mb-6">
-                <div className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800/80">
-                  <div className="text-slate-500 text-[10px] uppercase">Predicted Error Dynamics</div>
-                  <div className="text-slate-200 mt-1 font-semibold text-[11px] leading-relaxed">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs sm:text-sm font-mono mb-6">
+                <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80">
+                  <div className="text-slate-400 text-[10px] uppercase">Predicted Error Dynamics</div>
+                  <div className="text-slate-200 mt-1.5 font-semibold text-xs sm:text-sm leading-relaxed">
                     {active.predictedErrorBehavior}
                   </div>
                 </div>
 
-                <div className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800/80">
-                  <div className="text-slate-500 text-[10px] uppercase">Error Bound Risk (&gt; 5.0m)</div>
-                  <div className="text-slate-200 mt-1 font-semibold text-[11px] leading-relaxed">
+                <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80">
+                  <div className="text-slate-400 text-[10px] uppercase">Error Bound Risk (&gt; 5.0m)</div>
+                  <div className="text-slate-200 mt-1.5 font-semibold text-xs sm:text-sm leading-relaxed">
                     {active.thresholdRisk}
                   </div>
                 </div>
 
-                <div className="bg-slate-950/70 p-3.5 rounded-xl border border-slate-800/80 sm:col-span-2">
-                  <div className="text-slate-500 text-[10px] uppercase">Uncertainty Envelope Evolution</div>
-                  <div className="text-slate-200 mt-1 font-semibold text-[11px] leading-relaxed">
+                <div className="bg-slate-950/70 p-4 rounded-xl border border-slate-800/80 sm:col-span-2">
+                  <div className="text-slate-400 text-[10px] uppercase">Uncertainty Envelope Evolution</div>
+                  <div className="text-slate-200 mt-1.5 font-semibold text-xs sm:text-sm leading-relaxed">
                     {active.uncertaintyEnvelope}
                   </div>
                 </div>
               </div>
 
-              <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800/80 text-xs text-slate-300 leading-relaxed">
-                <div className="font-bold text-slate-200 mb-1 flex items-center gap-1.5 font-mono text-[11px]">
-                  <ShieldCheck className="w-3.5 h-3.5 text-cyan-400" />
-                  Action Mechanics & Safety Conditions:
+              <div className="p-4 rounded-xl bg-slate-950/90 border border-slate-800/80 text-xs sm:text-sm text-slate-300 leading-relaxed">
+                <div className="font-bold text-slate-200 mb-1 flex items-center gap-1.5 font-mono text-xs">
+                  <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                  Action Mechanics &amp; Safety Conditions:
                 </div>
-                <p className="text-slate-400 text-[11px]">{active.actionMechanics}</p>
+                <p className="text-slate-300 text-xs sm:text-sm">{active.actionMechanics}</p>
               </div>
             </div>
 

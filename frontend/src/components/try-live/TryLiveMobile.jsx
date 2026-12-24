@@ -55,6 +55,8 @@ export default function TryLiveMobile() {
   const latestMotionRef = useRef(motion);
   const latestCoordsRef = useRef(coords);
   const isStreamingRef = useRef(false);
+  const motionProbeTimerRef = useRef(null);
+  const motionReceivedRef = useRef(false);
 
   // Sync refs for event listeners
   useEffect(() => {
@@ -67,12 +69,20 @@ export default function TryLiveMobile() {
     isStreamingRef.current = isStreaming;
   }, [isStreaming]);
 
-  // Extract session ID from URL query param (?session=SES-XXXXXX)
+  // Extract session ID from URL query param (?session=SES-XXXXXX) or hash query
   useEffect(() => {
     if (typeof window !== 'undefined') {
-      const params = new URLSearchParams(window.location.search);
-      const sid = params.get('session') || window.location.hash.replace('#session=', '') || 'SES-MOBILE';
-      setSessionId(sid);
+      const searchParams = new URLSearchParams(window.location.search);
+      const hashQuery = window.location.hash.includes('?')
+        ? window.location.hash.split('?')[1]
+        : '';
+      const hashParams = new URLSearchParams(hashQuery);
+      const sid = searchParams.get('session') || hashParams.get('session') || '';
+      if (sid) {
+        setSessionId(sid);
+      } else {
+        setErrorMessage('Missing session ID in URL. Please re-scan the QR code from the desktop TRY-LIVE dashboard.');
+      }
     }
   }, []);
 
@@ -96,11 +106,12 @@ export default function TryLiveMobile() {
       sessionId,
       'phone',
       (data) => {
-        // Handle incoming commands from laptop (e.g. pause/stop/ack)
-        if (data.action === 'stop') {
-          handleStop();
-        } else if (data.action === 'pause') {
-          handlePause();
+        // Handle incoming commands from laptop (avoid echoing control back)
+        if (data.action === 'stop' || data.action === 'pause') {
+          isStreamingRef.current = false;
+          setIsStreaming(false);
+          stopGpsTracking();
+          stopMotionSensors();
         }
       },
       () => setWsConnected(true),
@@ -111,6 +122,9 @@ export default function TryLiveMobile() {
     wsRef.current = ws;
 
     return () => {
+      isStreamingRef.current = false;
+      stopGpsTracking();
+      stopMotionSensors();
       if (ws) ws.close();
     };
   }, [sessionId]);
@@ -131,8 +145,8 @@ export default function TryLiveMobile() {
     setPacketCount((p) => p + 1);
   };
 
-  // Transmit Telemetry Frame (WebSocket with HTTP fallback)
-  const transmitPayload = (gpsData, motionData) => {
+  // Transmit Telemetry Frame (WebSocket with HTTP fallback) - only count packets actually delivered
+  const transmitPayload = async (gpsData, motionData) => {
     if (!sessionId || !isStreamingRef.current) return;
 
     const payload = {
@@ -175,18 +189,36 @@ export default function TryLiveMobile() {
     }
 
     if (!sent) {
-      // HTTP POST fallback
-      postTryLiveTelemetry(sessionId, payload);
+      // HTTP POST fallback when WebSocket is unavailable
+      const httpRes = await postTryLiveTelemetry(sessionId, payload);
+      sent = Boolean(httpRes);
     }
 
-    recordPacketTransmission();
+    if (sent) {
+      recordPacketTransmission();
+    }
+  };
+
+  const sendPermissionStatus = (permission, status) => {
+    if (wsRef.current) {
+      wsRef.current.send({
+        type: 'permission_status',
+        permission,
+        status,
+      });
+    }
   };
 
   // Motion Sensor Listeners
   const startMotionSensors = async () => {
     if (typeof window === 'undefined') return;
+    motionReceivedRef.current = false;
+    if (motionProbeTimerRef.current) {
+      clearTimeout(motionProbeTimerRef.current);
+      motionProbeTimerRef.current = null;
+    }
 
-    // Handle iOS/iPadOS explicit permission request
+    // Handle iOS/iPadOS explicit permission requests
     if (
       typeof DeviceMotionEvent !== 'undefined' &&
       typeof DeviceMotionEvent.requestPermission === 'function'
@@ -195,18 +227,40 @@ export default function TryLiveMobile() {
         const resp = await DeviceMotionEvent.requestPermission();
         if (resp !== 'granted') {
           setMotionStatus('DENIED');
+          sendPermissionStatus('motion', 'denied');
           return;
         }
       } catch (err) {
         console.warn('Motion permission request error:', err);
+        setMotionStatus('DENIED');
+        sendPermissionStatus('motion', 'denied');
+        return;
+      }
+    }
+
+    if (
+      typeof DeviceOrientationEvent !== 'undefined' &&
+      typeof DeviceOrientationEvent.requestPermission === 'function'
+    ) {
+      try {
+        await DeviceOrientationEvent.requestPermission();
+      } catch {
+        // Orientation is optional if motion works
       }
     }
 
     if ('ondevicemotion' in window) {
-      setMotionStatus('ACTIVE');
       window.addEventListener('devicemotion', handleDeviceMotion);
+      // Verify real motion events arrive rather than assuming ACTIVE blindly
+      motionProbeTimerRef.current = setTimeout(() => {
+        if (!motionReceivedRef.current && isStreamingRef.current) {
+          setMotionStatus('UNAVAILABLE');
+          sendPermissionStatus('motion', 'unavailable');
+        }
+      }, 2000);
     } else {
       setMotionStatus('UNSUPPORTED');
+      sendPermissionStatus('motion', 'unsupported');
     }
 
     if ('ondeviceorientation' in window) {
@@ -215,34 +269,57 @@ export default function TryLiveMobile() {
   };
 
   const stopMotionSensors = () => {
+    if (motionProbeTimerRef.current) {
+      clearTimeout(motionProbeTimerRef.current);
+      motionProbeTimerRef.current = null;
+    }
     if (typeof window !== 'undefined') {
       window.removeEventListener('devicemotion', handleDeviceMotion);
       window.removeEventListener('deviceorientation', handleDeviceOrientation);
     }
   };
 
+  const isNum = (v) => typeof v === 'number' && Number.isFinite(v);
+
   const handleDeviceMotion = (e) => {
     const acc = e.accelerationIncludingGravity || e.acceleration;
     const rot = e.rotationRate;
-    const newMotion = {
-      ...latestMotionRef.current,
-      ax: acc?.x ? parseFloat(acc.x.toFixed(3)) : latestMotionRef.current.ax,
-      ay: acc?.y ? parseFloat(acc.y.toFixed(3)) : latestMotionRef.current.ay,
-      az: acc?.z ? parseFloat(acc.z.toFixed(3)) : latestMotionRef.current.az,
-      gx: rot?.alpha ? parseFloat(rot.alpha.toFixed(3)) : latestMotionRef.current.gx,
-      gy: rot?.beta ? parseFloat(rot.beta.toFixed(3)) : latestMotionRef.current.gy,
-      gz: rot?.gamma ? parseFloat(rot.gamma.toFixed(3)) : latestMotionRef.current.gz,
-    };
-    setMotion(newMotion);
+    const hasValues =
+      isNum(acc?.x) || isNum(acc?.y) || isNum(acc?.z) ||
+      isNum(rot?.alpha) || isNum(rot?.beta) || isNum(rot?.gamma);
+
+    if (hasValues && !motionReceivedRef.current) {
+      motionReceivedRef.current = true;
+      setMotionStatus('ACTIVE');
+      sendPermissionStatus('motion', 'granted');
+    }
+
+    setMotion((prev) => {
+      const next = {
+        ...prev,
+        ax: isNum(acc?.x) ? parseFloat(acc.x.toFixed(3)) : prev.ax,
+        ay: isNum(acc?.y) ? parseFloat(acc.y.toFixed(3)) : prev.ay,
+        az: isNum(acc?.z) ? parseFloat(acc.z.toFixed(3)) : prev.az,
+        gx: isNum(rot?.alpha) ? parseFloat(rot.alpha.toFixed(3)) : prev.gx,
+        gy: isNum(rot?.beta) ? parseFloat(rot.beta.toFixed(3)) : prev.gy,
+        gz: isNum(rot?.gamma) ? parseFloat(rot.gamma.toFixed(3)) : prev.gz,
+      };
+      latestMotionRef.current = next;
+      return next;
+    });
   };
 
   const handleDeviceOrientation = (e) => {
-    setMotion((prev) => ({
-      ...prev,
-      alpha: e.alpha ? parseFloat(e.alpha.toFixed(1)) : prev.alpha,
-      beta: e.beta ? parseFloat(e.beta.toFixed(1)) : prev.beta,
-      gamma: e.gamma ? parseFloat(e.gamma.toFixed(1)) : prev.gamma,
-    }));
+    setMotion((prev) => {
+      const next = {
+        ...prev,
+        alpha: isNum(e.alpha) ? parseFloat(e.alpha.toFixed(1)) : prev.alpha,
+        beta: isNum(e.beta) ? parseFloat(e.beta.toFixed(1)) : prev.beta,
+        gamma: isNum(e.gamma) ? parseFloat(e.gamma.toFixed(1)) : prev.gamma,
+      };
+      latestMotionRef.current = next;
+      return next;
+    });
   };
 
   // Geolocation Watcher
@@ -250,6 +327,7 @@ export default function TryLiveMobile() {
     if (!('geolocation' in navigator)) {
       setGpsStatus('UNAVAILABLE');
       setErrorMessage('Geolocation is not supported by your mobile browser.');
+      sendPermissionStatus('location', 'unavailable');
       return;
     }
 
@@ -259,23 +337,26 @@ export default function TryLiveMobile() {
     const options = {
       enableHighAccuracy: true,
       maximumAge: 0,
-      timeout: 6000,
+      timeout: 8000,
     };
 
     const id = navigator.geolocation.watchPosition(
       (pos) => {
+        if (gpsStatus !== 'GRANTED') {
+          sendPermissionStatus('location', 'granted');
+        }
         setGpsStatus('GRANTED');
+        setErrorMessage(null);
         const c = {
           latitude: pos.coords.latitude,
           longitude: pos.coords.longitude,
-          accuracy: pos.coords.accuracy ? parseFloat(pos.coords.accuracy.toFixed(1)) : 5.0,
-          altitude: pos.coords.altitude ? parseFloat(pos.coords.altitude.toFixed(1)) : null,
-          speed: pos.coords.speed !== null && pos.coords.speed !== undefined
-            ? parseFloat(pos.coords.speed.toFixed(2))
-            : null,
-          heading: pos.coords.heading ? parseFloat(pos.coords.heading.toFixed(1)) : null,
-          timestamp: pos.timestamp,
+          accuracy: isNum(pos.coords.accuracy) ? parseFloat(pos.coords.accuracy.toFixed(1)) : 5.0,
+          altitude: isNum(pos.coords.altitude) ? parseFloat(pos.coords.altitude.toFixed(1)) : null,
+          speed: isNum(pos.coords.speed) ? parseFloat(pos.coords.speed.toFixed(2)) : null,
+          heading: isNum(pos.coords.heading) ? parseFloat(pos.coords.heading.toFixed(1)) : null,
+          timestamp: pos.timestamp || Date.now(),
         };
+        latestCoordsRef.current = c;
         setCoords(c);
         transmitPayload(c, latestMotionRef.current);
       },
@@ -284,11 +365,12 @@ export default function TryLiveMobile() {
         if (err.code === 1) {
           setGpsStatus('DENIED');
           setErrorMessage('Location permission denied. Please allow location access in your browser settings.');
+          sendPermissionStatus('location', 'denied');
         } else if (err.code === 2) {
           setGpsStatus('UNAVAILABLE');
           setErrorMessage('Position unavailable. Check that GPS / Location Services are turned on.');
         } else if (err.code === 3) {
-          // Timeout - normal in weak areas
+          // Timeout - normal in indoor/weak areas
           setGpsStatus('ACQUIRING');
         }
       },
@@ -305,14 +387,13 @@ export default function TryLiveMobile() {
     }
   };
 
-  // Periodic motion-only transmission ticker (when GPS hasn't updated recently, send motion at 5 Hz)
+  // Periodic motion-only transmission ticker (sends gps: null so backend detects real GPS staleness/outage)
   useEffect(() => {
     if (!isStreaming) return;
 
     const timer = setInterval(() => {
-      // If motion is active, broadcast latest motion snapshot
-      if (latestMotionRef.current.ax !== null) {
-        transmitPayload(latestCoordsRef.current, latestMotionRef.current);
+      if (latestMotionRef.current.ax !== null || latestMotionRef.current.alpha !== null) {
+        transmitPayload(null, latestMotionRef.current);
       }
     }, 200); // 5 Hz motion broadcast
 
@@ -321,6 +402,11 @@ export default function TryLiveMobile() {
 
   // Controls
   const handleStart = async () => {
+    if (!sessionId) {
+      setErrorMessage('No active session ID. Re-scan the desktop QR code to pair.');
+      return;
+    }
+    isStreamingRef.current = true;
     setIsStreaming(true);
     setErrorMessage(null);
     await startMotionSensors();

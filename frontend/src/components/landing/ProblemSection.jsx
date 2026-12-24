@@ -41,33 +41,33 @@ export default function ProblemSection() {
   ];
 
   return (
-    <section id="problem" className="py-24 bg-[#080d18] border-t border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="problem" className="py-20 lg:py-24 bg-[#080d18] border-t border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-16 text-left">
+        <div className="max-w-3xl mb-14 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-amber-400 tracking-widest mb-3">
             <Clock className="w-3.5 h-3.5" />
             <span>The Temporal Vulnerability of Reactive Fusion</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             When GNSS Fails, <br />
             <span className="text-slate-400">Time Matters.</span>
           </h2>
         </div>
 
         {/* Cinematic Degradation Sequence */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-16">
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-14">
           {steps.map((step) => (
             <div
               key={step.id}
               onClick={() => setActiveStep(step.id)}
-              className={`rounded-2xl border p-6 flex flex-col justify-between transition cursor-pointer ${
+              className={`rounded-2xl border p-6 lg:p-7 flex flex-col justify-between transition cursor-pointer ${
                 step.border
-              } ${activeStep === step.id ? 'ring-2 ring-blue-500/50' : 'opacity-80 hover:opacity-100'}`}
+              } ${activeStep === step.id ? 'ring-2 ring-blue-500/50' : 'opacity-85 hover:opacity-100'}`}
             >
               <div>
-                <div className="flex items-center justify-between font-mono text-xs mb-4">
-                  <span className="font-bold text-slate-300">{step.title}</span>
+                <div className="flex items-center justify-between font-mono text-xs sm:text-sm mb-4">
+                  <span className="font-bold text-slate-200">{step.title}</span>
                   <span className={`font-bold ${step.color}`}>{step.pct}</span>
                 </div>
 
@@ -80,31 +80,31 @@ export default function ProblemSection() {
                   {step.bars}
                 </div>
 
-                <p className="text-xs text-slate-400 leading-relaxed font-normal">
+                <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-normal">
                   {step.desc}
                 </p>
               </div>
 
-              <div className="mt-6 pt-3 border-t border-slate-800/80 text-[10px] font-mono text-slate-500 flex items-center justify-between">
+              <div className="mt-6 pt-3 border-t border-slate-800/80 text-[11px] font-mono text-slate-400 flex items-center justify-between">
                 <span>Phase 0{step.id + 1}</span>
-                <span className="text-slate-400">Degradation Evolution &rarr;</span>
+                <span className="text-slate-300">Degradation Evolution &rarr;</span>
               </div>
             </div>
           ))}
         </div>
 
         {/* The Conceptual Paradigm Shift */}
-        <div className="bg-[#0b1120] border border-slate-800 rounded-2xl p-8 sm:p-12 relative overflow-hidden">
-          <div className="absolute top-0 right-0 p-8 opacity-5">
+        <div className="bg-[#0b1120] border border-slate-800 rounded-2xl p-6 sm:p-10 lg:p-12 relative overflow-hidden">
+          <div className="absolute top-0 right-0 p-8 opacity-5 pointer-events-none">
             <HelpCircle className="w-64 h-64 text-white" />
           </div>
 
-          <div className="relative z-10 max-w-4xl space-y-6 text-left">
-            <p className="text-sm font-mono uppercase tracking-widest text-slate-400">
+          <div className="relative z-10 max-w-5xl space-y-6 text-left">
+            <p className="text-xs sm:text-sm font-mono uppercase tracking-widest text-slate-400">
               The Reactive Bottleneck
             </p>
 
-            <blockquote className="text-lg sm:text-2xl text-slate-200 font-medium leading-relaxed">
+            <blockquote className="text-lg sm:text-2xl lg:text-3xl text-slate-200 font-medium leading-relaxed">
               Traditional navigation switching can react{' '}
               <span className="text-rose-400 underline decoration-rose-500/50 underline-offset-4">
                 only after degradation becomes obvious
@@ -116,7 +116,7 @@ export default function ProblemSection() {
               <p className="text-xs font-mono uppercase text-cyan-400 tracking-wider mb-2">
                 VYRA Asks a Fundamental Question:
               </p>
-              <div className="text-2xl sm:text-3xl font-mono font-bold text-white bg-slate-950/70 p-4 rounded-xl border border-slate-800 shadow-inner">
+              <div className="text-xl sm:text-2xl lg:text-3xl font-mono font-bold text-white bg-slate-950/70 p-4 sm:p-5 rounded-xl border border-slate-800 shadow-inner">
                 &ldquo;What happens next if I choose GNSS, HYBRID, or DR?&rdquo;
               </div>
             </div>

@@ -556,6 +556,7 @@ class LiveNavigationService:
         notes: str = "",
     ) -> bytes:
         """Generate an authentic, professional PDF report using ReportLab."""
+        from xml.sax.saxutils import escape as xml_escape
         from reportlab.lib.pagesizes import letter
         from reportlab.lib import colors
         from reportlab.platypus import (
@@ -624,9 +625,9 @@ class LiveNavigationService:
         # Document Header
         story.append(Paragraph("VYRA NAVIGATION RESEARCH SUITE", subtitle))
         story.append(Spacer(1, 2))
-        story.append(Paragraph(title, header_title))
+        story.append(Paragraph(xml_escape(title), header_title))
         story.append(Paragraph(
-            f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')} | Experiment ID: <b>{experiment_id}</b>",
+            f"Generated: {datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')} | Experiment ID: <b>{xml_escape(experiment_id)}</b>",
             subtitle
         ))
         story.append(Spacer(1, 10))
@@ -721,7 +722,7 @@ class LiveNavigationService:
         # 4. User Experiment Notes & Limitations
         story.append(Paragraph("4. Experiment Notes & Honest Research Scope", h2))
         notes_text = notes if notes.strip() else "Standard evaluation segment conducted on held-out test split V-S3a. All GNSS outages were simulated via deterministic masking to preserve ground-truth evaluation fidelity."
-        story.append(Paragraph(f"<b>Operator Notes:</b> {notes_text}", body))
+        story.append(Paragraph(f"<b>Operator Notes:</b> {xml_escape(notes_text)}", body))
         story.append(Spacer(1, 4))
         story.append(Paragraph(
             "<b>Scope & Honesty:</b> The system evaluates simulated GNSS outages injected over authentic logged vehicle sensor data. "

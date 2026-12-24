@@ -13,8 +13,9 @@ export default function TrajectoryMapCanvas({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [canvasSize, setCanvasSize] = useState({ width: 900, height: 520 });
 
-  // Responsive canvas sizing
+  // Responsive canvas sizing via ResizeObserver
   useEffect(() => {
     const updateSize = () => {
       if (containerRef.current && canvasRef.current) {
@@ -23,12 +24,21 @@ export default function TrajectoryMapCanvas({
         if (canvasRef.current.width !== w || canvasRef.current.height !== h) {
           canvasRef.current.width = w;
           canvasRef.current.height = h;
+          setCanvasSize({ width: w, height: h });
         }
       }
     };
     updateSize();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(containerRef.current);
+    }
     window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
   }, []);
 
   useEffect(() => {
@@ -240,7 +250,7 @@ export default function TrajectoryMapCanvas({
       ctx.font = 'bold 11px monospace';
       ctx.fillText('VYRA (TRACKING)', x + 16, y + 4);
     }
-  }, [telemetry, history, pathsData, zoom, offset, isOutage]);
+  }, [telemetry, history, pathsData, zoom, offset, isOutage, canvasSize]);
 
   // Mouse pan interaction
   const handleMouseDown = (e) => {
@@ -294,8 +304,8 @@ export default function TrajectoryMapCanvas({
         )}
       </div>
 
-      {/* Mode Color Legend (Top Right) */}
-      <div className="absolute top-4 right-4 z-10 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 space-y-1.5 text-[11px] font-mono">
+      {/* Mode Color Legend (Top Right on Desktop, Below Badge on Mobile) */}
+      <div className="absolute top-14 left-4 sm:top-4 sm:left-auto sm:right-4 z-10 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 space-y-1.5 text-[11px] font-mono">
         <div className="flex items-center gap-2">
           <span className="w-3 h-1.5 rounded-full bg-sky-400" />
           <span className="text-sky-300">GNSS-Direct</span>

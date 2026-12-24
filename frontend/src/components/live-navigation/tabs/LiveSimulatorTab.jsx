@@ -47,6 +47,7 @@ export default function LiveSimulatorTab({
   const [outageRemaining, setOutageRemaining] = useState(0);
 
   const prevModeRef = useRef('HYBRID');
+  const sliceCacheRef = useRef({ key: '', epochs: new Map() });
 
   // Simulation step timer
   useEffect(() => {
@@ -79,45 +80,65 @@ export default function LiveSimulatorTab({
     return () => clearInterval(timer);
   }, [isPlaying, simSpeed, outageStartEpoch, injectedOutageDuration]);
 
-  // Fetch telemetry slice for current index
+  // Fetch telemetry slice with 60-epoch lookahead buffering
   useEffect(() => {
     let isMounted = true;
+    const cacheKey = `${outageStartEpoch ?? 'none'}-${injectedOutageDuration}`;
+
+    const applyEpoch = (tel) => {
+      if (!isMounted || !tel) return;
+      setCurrentTel(tel);
+      setLocalHistory((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.index === tel.index && last.is_outage === tel.is_outage) return prev;
+        return [...prev.slice(-180), tel];
+      });
+
+      if (tel.selected_mode !== prevModeRef.current) {
+        const newTransition = {
+          id: `${Date.now()}-${tel.index}`,
+          step: tel.index,
+          timestamp: formatTime(tel.relative_time_s),
+          from: prevModeRef.current,
+          to: tel.selected_mode,
+          reason: tel.decision_reason,
+        };
+        setTransitionHistory((th) => [newTransition, ...th.slice(0, 19)]);
+        prevModeRef.current = tel.selected_mode;
+
+        if (injectedOutageDuration > 0 && onRecordHistory) {
+          onRecordHistory({
+            scenario: `Outage Stress (${injectedOutageDuration}s)`,
+            outageDuration: injectedOutageDuration,
+            mode: tel.selected_mode,
+            error: tel.current_error_m,
+          });
+        }
+      }
+    };
+
     async function loadTelemetry() {
+      if (sliceCacheRef.current.key !== cacheKey) {
+        sliceCacheRef.current = { key: cacheKey, epochs: new Map() };
+      }
+      const cached = sliceCacheRef.current.epochs.get(currentIndex);
+      if (cached) {
+        applyEpoch(cached);
+        return;
+      }
+
       const slice = await fetchSimulationSlice(
         currentIndex,
-        1,
+        60,
         outageStartEpoch,
         injectedOutageDuration
       );
-      if (isMounted && slice?.epochs && slice.epochs.length > 0) {
-        const tel = slice.epochs[0];
-        setCurrentTel(tel);
-        setLocalHistory((prev) => [...prev.slice(-180), tel]);
+      if (!isMounted || !slice?.epochs || slice.epochs.length === 0) return;
 
-        // Detect mode transition
-        if (tel.selected_mode !== prevModeRef.current) {
-          const newTransition = {
-            id: Date.now(),
-            step: tel.index,
-            timestamp: formatTime(tel.relative_time_s),
-            from: prevModeRef.current,
-            to: tel.selected_mode,
-            reason: tel.decision_reason,
-          };
-          setTransitionHistory((th) => [newTransition, ...th.slice(0, 19)]);
-          prevModeRef.current = tel.selected_mode;
-
-          // Record in experiment history if outage was active
-          if (injectedOutageDuration > 0 && onRecordHistory) {
-            onRecordHistory({
-              scenario: `Outage Stress (${injectedOutageDuration}s)`,
-              outageDuration: injectedOutageDuration,
-              mode: tel.selected_mode,
-              error: tel.current_error_m,
-            });
-          }
-        }
+      if (sliceCacheRef.current.key === cacheKey) {
+        slice.epochs.forEach((ep) => sliceCacheRef.current.epochs.set(ep.index, ep));
       }
+      applyEpoch(slice.epochs[0]);
     }
     loadTelemetry();
     return () => {

@@ -4,7 +4,7 @@ import { Compass, BookOpen, ExternalLink, Code2, ShieldAlert } from 'lucide-reac
 export default function LandingFooter({ onViewChange, onOpenResearchModal }) {
   return (
     <footer className="bg-[#04060b] border-t border-slate-800/80 py-16 text-xs text-slate-400 font-mono">
-      <div className="max-w-6xl mx-auto px-6">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-8 mb-12">
           {/* Brand Info */}
           <div className="md:col-span-2 space-y-3">

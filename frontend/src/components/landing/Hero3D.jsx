@@ -1,14 +1,17 @@
 import React, { useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
 import NavigationHUD from './NavigationHUD';
-import { ArrowDown, Play, RotateCcw, Sparkles, Activity } from 'lucide-react';
+import { ArrowDown, Play, RotateCcw } from 'lucide-react';
 
 function checkWebGLSupport() {
   if (typeof window === 'undefined') return false;
   try {
     const canvas = document.createElement('canvas');
-    const gl = canvas.getContext('webgl') || canvas.getContext('experimental-webgl');
-    return Boolean(gl && gl instanceof WebGLRenderingContext);
+    const gl =
+      canvas.getContext('webgl2') ||
+      canvas.getContext('webgl') ||
+      canvas.getContext('experimental-webgl');
+    return Boolean(gl);
   } catch {
     return false;
   }
@@ -34,38 +37,36 @@ function HeroFallbackVisualizer({ phase }) {
   const time = tick * 0.03;
   const pulse = Math.sin(time * 3) * 0.2 + 0.8;
 
-  // Signal line opacity and colors according to phase
   let signalColor = '#38bdf8';
-  let signalOpacity = 0.45;
+  let signalOpacity = 0.55;
   let gnssOpacity = 0.9;
-  let hybridOpacity = 0.4;
-  let drOpacity = 0.4;
+  let hybridOpacity = 0.5;
+  let drOpacity = 0.45;
   let vehColor = '#38bdf8';
 
   if (phase === 'DEGRADED') {
     signalColor = '#f59e0b';
-    signalOpacity = 0.25 + Math.sin(time * 6) * 0.15;
-    gnssOpacity = 0.6;
-    hybridOpacity = 0.6;
-    drOpacity = 0.6;
+    signalOpacity = 0.35 + Math.sin(time * 6) * 0.15;
+    gnssOpacity = 0.75;
+    hybridOpacity = 0.75;
+    drOpacity = 0.7;
     vehColor = '#f59e0b';
   } else if (phase === 'BRANCHING') {
     signalColor = '#ef4444';
-    signalOpacity = 0.2;
+    signalOpacity = 0.25;
     gnssOpacity = 0.95;
     hybridOpacity = 0.95;
     drOpacity = 0.95;
     vehColor = '#ef4444';
   } else if (phase === 'DECISION') {
     signalColor = '#64748b';
-    signalOpacity = 0.1;
-    gnssOpacity = 0.2;
+    signalOpacity = 0.15;
+    gnssOpacity = 0.28;
     hybridOpacity = 1.0;
-    drOpacity = 0.2;
+    drOpacity = 0.3;
     vehColor = '#10b981';
   }
 
-  // Satellites orbital positions
   const satPositions = [
     { x: 180 + Math.sin(time * 0.2) * 40, y: 70 },
     { x: 420 + Math.cos(time * 0.25) * 40, y: 60 },
@@ -73,11 +74,11 @@ function HeroFallbackVisualizer({ phase }) {
     { x: 880 + Math.cos(time * 0.22) * 40, y: 65 },
   ];
 
-  const vehX = 500;
-  const vehY = 320;
+  const vehX = 520;
+  const vehY = 330;
 
   return (
-    <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none opacity-85">
+    <div className="absolute inset-0 w-full h-full overflow-hidden pointer-events-none opacity-90">
       <svg
         viewBox="0 0 1000 600"
         preserveAspectRatio="xMidYMid slice"
@@ -85,15 +86,13 @@ function HeroFallbackVisualizer({ phase }) {
       >
         <defs>
           <radialGradient id="radarGlow" cx="50%" cy="50%" r="50%">
-            <stop offset="0%" stopColor="#0284c7" stopOpacity="0.12" />
+            <stop offset="0%" stopColor="#0284c7" stopOpacity="0.18" />
             <stop offset="100%" stopColor="#060911" stopOpacity="0" />
           </radialGradient>
         </defs>
 
-        {/* Ambient Radar Glow */}
-        <circle cx={vehX} cy={vehY} r="350" fill="url(#radarGlow)" />
+        <circle cx={vehX} cy={vehY} r="360" fill="url(#radarGlow)" />
 
-        {/* Radar Range Rings */}
         {[80, 160, 240, 320].map((r) => (
           <circle
             key={r}
@@ -102,56 +101,50 @@ function HeroFallbackVisualizer({ phase }) {
             r={r}
             fill="none"
             stroke="#1e293b"
-            strokeWidth="1"
+            strokeWidth="1.2"
             strokeDasharray="4 6"
-            opacity="0.6"
+            opacity="0.7"
           />
         ))}
 
-        {/* Coordinate Grid Crosshairs */}
-        <line x1={vehX} y1="40" x2={vehX} y2="560" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.4" />
-        <line x1="100" y1={vehY} x2="900" y2={vehY} stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.4" />
+        <line x1={vehX} y1="40" x2={vehX} y2="560" stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.5" />
+        <line x1="100" y1={vehY} x2="900" y2={vehY} stroke="#1e293b" strokeWidth="1" strokeDasharray="3 3" opacity="0.5" />
 
-        {/* Trajectory: Nominal History (White/Slate Dashed) */}
         <path
-          d={`M 150 480 Q 320 400 ${vehX} ${vehY}`}
+          d={`M 160 490 Q 340 410 ${vehX} ${vehY}`}
           fill="none"
-          stroke="#64748b"
-          strokeWidth="2.5"
-          strokeDasharray="5 5"
-          opacity="0.8"
+          stroke="#94a3b8"
+          strokeWidth="3"
+          strokeDasharray="6 5"
+          opacity="0.85"
         />
 
-        {/* Candidate Branch 1: HYBRID (Emerald, Resilient) */}
         <path
-          d={`M ${vehX} ${vehY} Q 620 280 840 240`}
+          d={`M ${vehX} ${vehY} Q 640 285 860 245`}
           fill="none"
           stroke="#10b981"
-          strokeWidth={phase === 'DECISION' ? '3.5' : '2'}
+          strokeWidth={phase === 'DECISION' ? '4' : '2.5'}
           opacity={hybridOpacity}
         />
 
-        {/* Candidate Branch 2: GNSS (Cyan, erratic deviation) */}
         <path
-          d={`M ${vehX} ${vehY} Q 600 240 850 160`}
+          d={`M ${vehX} ${vehY} Q 620 240 870 155`}
           fill="none"
           stroke="#38bdf8"
-          strokeWidth="2"
+          strokeWidth="2.5"
           strokeDasharray={phase === 'NORMAL' ? 'none' : '4 3'}
           opacity={gnssOpacity}
         />
 
-        {/* Candidate Branch 3: DR (Amber, quadratic drift) */}
         <path
-          d={`M ${vehX} ${vehY} Q 640 360 860 420`}
+          d={`M ${vehX} ${vehY} Q 660 375 880 435`}
           fill="none"
           stroke="#f59e0b"
-          strokeWidth="2"
+          strokeWidth="2.5"
           strokeDasharray="6 4"
           opacity={drOpacity}
         />
 
-        {/* Signals from Satellites to Vehicle */}
         {satPositions.map((sat, i) => (
           <g key={i}>
             <line
@@ -160,32 +153,31 @@ function HeroFallbackVisualizer({ phase }) {
               x2={vehX}
               y2={vehY}
               stroke={signalColor}
-              strokeWidth="1.2"
+              strokeWidth="1.5"
               strokeDasharray="4 4"
               opacity={signalOpacity}
             />
-            {/* Satellite Beacon */}
-            <circle cx={sat.x} cy={sat.y} r="5" fill="#0284c7" opacity="0.8" />
-            <circle cx={sat.x} cy={sat.y} r={8 * pulse} fill="none" stroke="#38bdf8" strokeWidth="1" opacity="0.5" />
-            <text x={sat.x + 8} y={sat.y + 4} fill="#64748b" fontSize="9" fontFamily="monospace">
+            <circle cx={sat.x} cy={sat.y} r="5.5" fill="#38bdf8" opacity="0.9" />
+            <circle cx={sat.x} cy={sat.y} r={9 * pulse} fill="none" stroke="#38bdf8" strokeWidth="1.2" opacity="0.6" />
+            <text x={sat.x + 10} y={sat.y + 4} fill="#94a3b8" fontSize="10" fontFamily="monospace">
               SV-{i + 1}
             </text>
           </g>
         ))}
 
-        {/* Vehicle Marker at (vehX, vehY) */}
-        <circle cx={vehX} cy={vehY} r="7" fill={vehColor} />
-        <circle cx={vehX} cy={vehY} r={16 * pulse} fill="none" stroke={vehColor} strokeWidth="1.5" opacity="0.6" />
+        <circle cx={vehX} cy={vehY} r="8" fill={vehColor} />
+        <circle cx={vehX} cy={vehY} r={18 * pulse} fill="none" stroke={vehColor} strokeWidth="2" opacity="0.7" />
       </svg>
     </div>
   );
 }
 
 export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
+  const sectionRef = useRef(null);
   const mountRef = useRef(null);
   const [phase, setPhase] = useState('NORMAL'); // NORMAL, DEGRADED, BRANCHING, DECISION
   const [autoPlay, setAutoPlay] = useState(true);
-  const [useFallback, setUseFallback] = useState(!checkWebGLSupport());
+  const [useFallback, setUseFallback] = useState(() => !checkWebGLSupport());
 
   const phaseRef = useRef(phase);
   useEffect(() => {
@@ -206,164 +198,286 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
     return () => clearInterval(interval);
   }, [autoPlay]);
 
-  // Three.js WebGL Scene Initialization (Single Mount)
+  // Three.js WebGL Scene Initialization
   useEffect(() => {
     if (useFallback) return;
 
     const container = mountRef.current;
+    const section = sectionRef.current;
     if (!container) return;
 
     let renderer = null;
     let scene = null;
     let camera = null;
     let animationId = null;
+    let resizeObserver = null;
+    let intersectionObserver = null;
+    let isInViewport = true;
+    let isPageVisible = typeof document !== 'undefined' ? !document.hidden : true;
+
+    const getDimensions = () => ({
+      width: Math.max(1, container.clientWidth || window.innerWidth || 800),
+      height: Math.max(1, container.clientHeight || window.innerHeight || 600),
+    });
 
     try {
       scene = new THREE.Scene();
-      scene.fog = new THREE.FogExp2(0x060911, 0.015);
+      scene.fog = new THREE.FogExp2(0x060911, 0.0085);
 
-      const width = container.clientWidth || window.innerWidth || 800;
-      const height = container.clientHeight || window.innerHeight || 600;
+      const { width, height } = getDimensions();
+      const isNarrow = width < 768;
 
-      camera = new THREE.PerspectiveCamera(45, width / Math.max(1, height), 0.1, 1000);
-      camera.position.set(0, 18, 38);
-      camera.lookAt(0, 3, 5);
+      camera = new THREE.PerspectiveCamera(isNarrow ? 54 : 46, width / height, 0.1, 300);
+      // Diagonal 3/4 view so past path, vehicle, 3 diverging future paths, and satellites frame cleanly
+      camera.position.set(16, 13, 27);
+      camera.lookAt(isNarrow ? 0 : -3, 1.5, 1);
 
-      renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'default' });
+      renderer = new THREE.WebGLRenderer({
+        antialias: true,
+        alpha: true,
+        powerPreference: 'high-performance',
+      });
       renderer.setSize(width, height);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.75));
       renderer.setClearColor(0x060911, 1);
       container.appendChild(renderer.domElement);
 
-      // WebGL Context Lost Protection
-      renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      const handleContextLost = (e) => {
         e.preventDefault();
         console.warn('WebGL Context Lost. Activating fallback.');
         setUseFallback(true);
-      }, false);
+      };
+      renderer.domElement.addEventListener('webglcontextlost', handleContextLost, false);
 
-      // Coordinate Grid
-      const grid = new THREE.GridHelper(120, 60, 0x1e293b, 0x0f172a);
-      grid.position.y = -0.5;
+      // Lighting for crisp 3D depth perception
+      const ambientLight = new THREE.AmbientLight(0x94a3b8, 1.2);
+      scene.add(ambientLight);
+
+      const dirLight = new THREE.DirectionalLight(0xe0f2fe, 1.6);
+      dirLight.position.set(12, 24, 16);
+      scene.add(dirLight);
+
+      const vehLight = new THREE.PointLight(0x38bdf8, 2.2, 28);
+      vehLight.position.set(0, 3, 0);
+      scene.add(vehLight);
+
+      // Crisp Ground Reference Grid
+      const grid = new THREE.GridHelper(110, 44, 0x284066, 0x131e36);
+      grid.position.y = -0.3;
       scene.add(grid);
 
-      // Satellites in upper orbit
+      // Concentric Range Rings around Vehicle (safety envelope visualization)
+      const rangeRings = [];
+      [4, 8, 13].forEach((radius, idx) => {
+        const ringGeo = new THREE.RingGeometry(radius - 0.06, radius + 0.06, 64);
+        ringGeo.rotateX(-Math.PI / 2);
+        const ringMat = new THREE.MeshBasicMaterial({
+          color: idx === 1 ? 0x38bdf8 : 0x1e3a5f,
+          transparent: true,
+          opacity: idx === 1 ? 0.45 : 0.3,
+          side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(ringGeo, ringMat);
+        ring.position.set(0, -0.22, 0);
+        scene.add(ring);
+        rangeRings.push(ring);
+      });
+
+      // Visible Satellite Constellation in Upper Frame
       const satPositions = [
-        new THREE.Vector3(-25, 30, -15),
-        new THREE.Vector3(20, 32, -20),
-        new THREE.Vector3(-15, 28, 25),
-        new THREE.Vector3(25, 34, 15),
+        new THREE.Vector3(-12, 11.5, -10),
+        new THREE.Vector3(10, 13, -12),
+        new THREE.Vector3(-9, 10.5, 11),
+        new THREE.Vector3(13, 12, 8),
       ];
 
       const satGroup = new THREE.Group();
       const satMeshes = [];
       satPositions.forEach((pos) => {
-        const satGeo = new THREE.OctahedronGeometry(0.8);
-        const satMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8, wireframe: true });
-        const satMesh = new THREE.Mesh(satGeo, satMat);
-        satMesh.position.copy(pos);
-        satGroup.add(satMesh);
-        satMeshes.push(satMesh);
+        const satNode = new THREE.Group();
+        satNode.position.copy(pos);
+
+        const bodyGeo = new THREE.OctahedronGeometry(0.65, 0);
+        const bodyMat = new THREE.MeshStandardMaterial({
+          color: 0x38bdf8,
+          emissive: 0x0284c7,
+          emissiveIntensity: 0.7,
+          wireframe: true,
+        });
+        const body = new THREE.Mesh(bodyGeo, bodyMat);
+        satNode.add(body);
+
+        // Solar wings for clear satellite silhouette
+        const wingGeo = new THREE.BoxGeometry(2.2, 0.08, 0.55);
+        const wingMat = new THREE.MeshBasicMaterial({
+          color: 0x38bdf8,
+          transparent: true,
+          opacity: 0.55,
+        });
+        const wing = new THREE.Mesh(wingGeo, wingMat);
+        satNode.add(wing);
+
+        satGroup.add(satNode);
+        satMeshes.push(satNode);
       });
       scene.add(satGroup);
 
-      // Signal ray lines from satellites to vehicle
+      // Signal Ray Lines from Satellites to Vehicle
       const signalLines = [];
       satPositions.forEach((pos) => {
-        const lineGeo = new THREE.BufferGeometry().setFromPoints([pos, new THREE.Vector3(0, 0, 0)]);
+        const lineGeo = new THREE.BufferGeometry().setFromPoints([pos, new THREE.Vector3(0, 0.3, 0)]);
         const lineMat = new THREE.LineBasicMaterial({
           color: 0x38bdf8,
           transparent: true,
-          opacity: 0.35,
+          opacity: 0.55,
         });
         const line = new THREE.Line(lineGeo, lineMat);
         scene.add(line);
         signalLines.push(line);
       });
 
-      // Nominal Trajectory Curve
+      // Past Nominal Trajectory Tube (z: -24 -> 0)
       const nominalPoints = [];
-      for (let i = -30; i <= 0; i += 1) {
-        nominalPoints.push(new THREE.Vector3(Math.sin(i * 0.1) * 3, 0, i));
+      for (let i = -24; i <= 0; i += 2) {
+        nominalPoints.push(new THREE.Vector3(Math.sin(i * 0.12) * 2.4, 0.05, i));
       }
-      const nominalGeo = new THREE.BufferGeometry().setFromPoints(nominalPoints);
-      const nominalMat = new THREE.LineBasicMaterial({ color: 0x64748b, linewidth: 2 });
-      const nominalLine = new THREE.Line(nominalGeo, nominalMat);
-      scene.add(nominalLine);
+      const nominalCurve = new THREE.CatmullRomCurve3(nominalPoints);
+      const nominalGeo = new THREE.TubeGeometry(nominalCurve, 36, 0.13, 8, false);
+      const nominalMat = new THREE.MeshBasicMaterial({
+        color: 0x94a3b8,
+        transparent: true,
+        opacity: 0.75,
+      });
+      const nominalTube = new THREE.Mesh(nominalGeo, nominalMat);
+      scene.add(nominalTube);
 
-      // 3 Future Branches from origin (0, 0, 0)
-      // 1. HYBRID (Green, resilient, stays true)
+      // 3 Candidate Future Branches (z: 0 -> +26)
+      // 1. HYBRID (Emerald - resilient true road tracking)
       const hybridPoints = [];
-      for (let i = 0; i <= 35; i += 1) {
-        hybridPoints.push(new THREE.Vector3(Math.sin(i * 0.08) * 2.5, 0, i));
+      for (let i = 0; i <= 26; i += 2) {
+        hybridPoints.push(new THREE.Vector3(Math.sin(i * 0.1) * 2.4, 0.08, i));
       }
-      const hybridGeo = new THREE.BufferGeometry().setFromPoints(hybridPoints);
-      const hybridMat = new THREE.LineBasicMaterial({ color: 0x10b981, transparent: true, opacity: 0.8 });
-      const hybridLine = new THREE.Line(hybridGeo, hybridMat);
-      scene.add(hybridLine);
+      const hybridCurve = new THREE.CatmullRomCurve3(hybridPoints);
+      const hybridGeo = new THREE.TubeGeometry(hybridCurve, 40, 0.18, 10, false);
+      const hybridMat = new THREE.MeshBasicMaterial({
+        color: 0x10b981,
+        transparent: true,
+        opacity: 0.9,
+      });
+      const hybridTube = new THREE.Mesh(hybridGeo, hybridMat);
+      scene.add(hybridTube);
 
-      // 2. GNSS Branch (Cyan, erratic deviation during degradation)
+      // 2. GNSS Branch (Cyan - erratic multipath excursions)
       const gnssPoints = [];
-      for (let i = 0; i <= 35; i += 1) {
-        const err = (i / 10) * (Math.sin(i * 0.6) * 2.5);
-        gnssPoints.push(new THREE.Vector3(Math.sin(i * 0.08) * 2.5 + err, 0, i));
+      for (let i = 0; i <= 26; i += 1.5) {
+        const err = (i / 7.5) * Math.sin(i * 0.55) * 2.8 + i * 0.14;
+        gnssPoints.push(new THREE.Vector3(Math.sin(i * 0.1) * 2.4 + err, 0.12, i));
       }
-      const gnssGeo = new THREE.BufferGeometry().setFromPoints(gnssPoints);
-      const gnssMat = new THREE.LineBasicMaterial({ color: 0x38bdf8, transparent: true, opacity: 0.8 });
-      const gnssLine = new THREE.Line(gnssGeo, gnssMat);
-      scene.add(gnssLine);
+      const gnssCurve = new THREE.CatmullRomCurve3(gnssPoints);
+      const gnssGeo = new THREE.TubeGeometry(gnssCurve, 48, 0.14, 8, false);
+      const gnssMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const gnssTube = new THREE.Mesh(gnssGeo, gnssMat);
+      scene.add(gnssTube);
 
-      // 3. DR Branch (Amber, quadratic drift outwards)
+      // 3. DR Branch (Amber - smooth quadratic inertial drift)
       const drPoints = [];
-      for (let i = 0; i <= 35; i += 1) {
-        const drift = -0.015 * i * i;
-        drPoints.push(new THREE.Vector3(Math.sin(i * 0.08) * 2.5 + drift, 0, i));
+      for (let i = 0; i <= 26; i += 2) {
+        const drift = -0.022 * i * i;
+        drPoints.push(new THREE.Vector3(Math.sin(i * 0.1) * 2.4 + drift, 0.06, i));
       }
-      const drGeo = new THREE.BufferGeometry().setFromPoints(drPoints);
-      const drMat = new THREE.LineBasicMaterial({ color: 0xf59e0b, transparent: true, opacity: 0.8 });
-      const drLine = new THREE.Line(drGeo, drMat);
-      scene.add(drLine);
+      const drCurve = new THREE.CatmullRomCurve3(drPoints);
+      const drGeo = new THREE.TubeGeometry(drCurve, 40, 0.14, 8, false);
+      const drMat = new THREE.MeshBasicMaterial({
+        color: 0xf59e0b,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const drTube = new THREE.Mesh(drGeo, drMat);
+      scene.add(drTube);
 
-      // Vehicle Marker
-      const vehGeo = new THREE.ConeGeometry(0.8, 2.2, 4);
+      // Animated Forecast Probe Spheres along each branch
+      const probeGeo = new THREE.SphereGeometry(0.32, 16, 16);
+      const hybridProbe = new THREE.Mesh(probeGeo, new THREE.MeshBasicMaterial({ color: 0x34d399 }));
+      const gnssProbe = new THREE.Mesh(probeGeo, new THREE.MeshBasicMaterial({ color: 0x38bdf8 }));
+      const drProbe = new THREE.Mesh(probeGeo, new THREE.MeshBasicMaterial({ color: 0xfbbf24 }));
+      scene.add(hybridProbe, gnssProbe, drProbe);
+
+      // Vehicle Marker (Elevated 3D Wedge + Glowing Base Ring)
+      const vehGroup = new THREE.Group();
+      vehGroup.position.set(0, 0.35, 0);
+
+      const vehGeo = new THREE.ConeGeometry(0.85, 2.3, 4);
       vehGeo.rotateX(Math.PI / 2);
-      const vehMat = new THREE.MeshBasicMaterial({ color: 0x38bdf8 });
+      const vehMat = new THREE.MeshStandardMaterial({
+        color: 0x38bdf8,
+        emissive: 0x0284c7,
+        emissiveIntensity: 0.65,
+        roughness: 0.25,
+        metalness: 0.4,
+      });
       const vehicle = new THREE.Mesh(vehGeo, vehMat);
-      vehicle.position.set(0, 0.4, 0);
-      scene.add(vehicle);
+      vehGroup.add(vehicle);
 
-      // Sensor Particles
-      const particleCount = 120;
+      const baseRingGeo = new THREE.RingGeometry(1.15, 1.45, 32);
+      baseRingGeo.rotateX(-Math.PI / 2);
+      const baseRingMat = new THREE.MeshBasicMaterial({
+        color: 0x38bdf8,
+        transparent: true,
+        opacity: 0.8,
+        side: THREE.DoubleSide,
+      });
+      const baseRing = new THREE.Mesh(baseRingGeo, baseRingMat);
+      baseRing.position.y = -0.2;
+      vehGroup.add(baseRing);
+      scene.add(vehGroup);
+
+      // Subtle Ambient Motion Particles
+      const particleCount = 110;
       const particleGeo = new THREE.BufferGeometry();
       const particlePos = new Float32Array(particleCount * 3);
       for (let i = 0; i < particleCount; i++) {
-        particlePos[i * 3] = (Math.random() - 0.5) * 6;
-        particlePos[i * 3 + 1] = Math.random() * 2;
-        particlePos[i * 3 + 2] = (Math.random() - 0.5) * 60;
+        particlePos[i * 3] = (Math.random() - 0.5) * 24;
+        particlePos[i * 3 + 1] = Math.random() * 4;
+        particlePos[i * 3 + 2] = (Math.random() - 0.5) * 52;
       }
       particleGeo.setAttribute('position', new THREE.BufferAttribute(particlePos, 3));
       const particleMat = new THREE.PointsMaterial({
         color: 0x38bdf8,
-        size: 0.15,
+        size: 0.18,
         transparent: true,
-        opacity: 0.6,
+        opacity: 0.5,
       });
       const particles = new THREE.Points(particleGeo, particleMat);
       scene.add(particles);
 
-      // High-precision clock using performance.now() (replaces deprecated THREE.Clock)
       const startTime = performance.now();
+      let lastFrameTime = startTime;
 
       const animate = () => {
+        if (!isInViewport || !isPageVisible) {
+          animationId = null;
+          return;
+        }
         animationId = requestAnimationFrame(animate);
-        const elapsed = (performance.now() - startTime) / 1000;
+
+        const now = performance.now();
+        const dt = Math.min(0.05, (now - lastFrameTime) / 1000);
+        lastFrameTime = now;
+        const elapsed = (now - startTime) / 1000;
         const currentPhase = phaseRef.current;
 
-        // Rotate satellites subtly
-        satGroup.rotation.y = elapsed * 0.05;
+        // Orbit satellites gently
+        satGroup.rotation.y = elapsed * 0.08;
+        satMeshes.forEach((m, i) => {
+          m.rotation.z = Math.sin(elapsed * 0.7 + i) * 0.15;
+        });
 
-        // Update signal lines
-        const vPos = vehicle.position;
+        // Update signal ray lines
+        const vPos = vehGroup.position;
         satMeshes.forEach((mesh, idx) => {
           const line = signalLines[idx];
           if (line) {
@@ -376,80 +490,163 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
           }
         });
 
-        // Move sensor particles forward
+        // Advance forecast probe spheres along future branches (t in [0, 1])
+        const t = (elapsed * 0.38) % 1;
+        hybridProbe.position.copy(hybridCurve.getPointAt(t));
+        gnssProbe.position.copy(gnssCurve.getPointAt(t));
+        drProbe.position.copy(drCurve.getPointAt(t));
+
+        // Move ambient speed particles
         const pAttr = particles.geometry.attributes.position;
+        const stepZ = dt * 10.0;
         for (let i = 0; i < particleCount; i++) {
-          pAttr.array[i * 3 + 2] += 0.2;
-          if (pAttr.array[i * 3 + 2] > 35) {
-            pAttr.array[i * 3 + 2] = -30;
+          pAttr.array[i * 3 + 2] -= stepZ;
+          if (pAttr.array[i * 3 + 2] < -26) {
+            pAttr.array[i * 3 + 2] = 26;
           }
         }
         pAttr.needsUpdate = true;
 
-        // Dynamic updates based on current phase
+        // Phase-driven visual semantics
+        const pulseScale = 1 + Math.sin(elapsed * 4) * 0.12;
+        baseRing.scale.set(pulseScale, 1, pulseScale);
+
         if (currentPhase === 'NORMAL') {
           signalLines.forEach((l) => {
             l.material.color.setHex(0x38bdf8);
-            l.material.opacity = 0.5;
+            l.material.opacity = 0.65;
           });
-          gnssMat.opacity = 0.9;
-          hybridMat.opacity = 0.3;
-          drMat.opacity = 0.3;
+          gnssMat.opacity = 0.85;
+          hybridMat.opacity = 0.95;
+          drMat.opacity = 0.35;
+          gnssProbe.visible = true;
+          hybridProbe.visible = true;
+          drProbe.visible = false;
           vehicle.material.color.setHex(0x38bdf8);
+          vehicle.material.emissive.setHex(0x0284c7);
+          baseRingMat.color.setHex(0x38bdf8);
+          vehLight.color.setHex(0x38bdf8);
         } else if (currentPhase === 'DEGRADED') {
           signalLines.forEach((l) => {
             l.material.color.setHex(0xf59e0b);
-            l.material.opacity = 0.25 + Math.sin(elapsed * 12) * 0.15;
+            l.material.opacity = 0.35 + Math.sin(elapsed * 10) * 0.2;
           });
-          gnssMat.opacity = 0.6;
-          hybridMat.opacity = 0.6;
-          drMat.opacity = 0.6;
+          gnssMat.opacity = 0.75;
+          hybridMat.opacity = 0.85;
+          drMat.opacity = 0.75;
+          gnssProbe.visible = true;
+          hybridProbe.visible = true;
+          drProbe.visible = true;
           vehicle.material.color.setHex(0xf59e0b);
+          vehicle.material.emissive.setHex(0xd97706);
+          baseRingMat.color.setHex(0xf59e0b);
+          vehLight.color.setHex(0xf59e0b);
         } else if (currentPhase === 'BRANCHING') {
           signalLines.forEach((l) => {
             l.material.color.setHex(0xef4444);
-            l.material.opacity = 0.08;
+            l.material.opacity = 0.2;
           });
-          gnssMat.opacity = 0.85;
-          hybridMat.opacity = 0.85;
-          drMat.opacity = 0.85;
+          gnssMat.opacity = 0.95;
+          hybridMat.opacity = 0.95;
+          drMat.opacity = 0.95;
+          gnssProbe.visible = true;
+          hybridProbe.visible = true;
+          drProbe.visible = true;
           vehicle.material.color.setHex(0xef4444);
+          vehicle.material.emissive.setHex(0xb91c1c);
+          baseRingMat.color.setHex(0xef4444);
+          vehLight.color.setHex(0xef4444);
         } else if (currentPhase === 'DECISION') {
           signalLines.forEach((l) => {
             l.material.color.setHex(0x64748b);
-            l.material.opacity = 0.05;
+            l.material.opacity = 0.14;
           });
           hybridMat.opacity = 1.0;
-          gnssMat.opacity = 0.15;
-          drMat.opacity = 0.15;
+          gnssMat.opacity = 0.22;
+          drMat.opacity = 0.3;
+          gnssProbe.visible = false;
+          hybridProbe.visible = true;
+          drProbe.visible = false;
           vehicle.material.color.setHex(0x10b981);
+          vehicle.material.emissive.setHex(0x059669);
+          baseRingMat.color.setHex(0x10b981);
+          vehLight.color.setHex(0x10b981);
         }
 
-        // Gentle camera sway
-        camera.position.x = Math.sin(elapsed * 0.15) * 3;
-        camera.lookAt(0, 2, 5);
+        // Smooth camera parallax
+        const wNow = container.clientWidth || window.innerWidth || 800;
+        const lookX = wNow < 768 ? 0 : -3;
+        camera.position.x = 16 + Math.sin(elapsed * 0.2) * 2.2;
+        camera.position.y = 13 + Math.cos(elapsed * 0.18) * 0.8;
+        camera.lookAt(lookX, 1.5, 1);
 
         renderer.render(scene, camera);
       };
 
-      animate();
+      const startLoop = () => {
+        if (!animationId && isInViewport && isPageVisible) {
+          lastFrameTime = performance.now();
+          animate();
+        }
+      };
+
+      startLoop();
 
       const handleResize = () => {
         if (!container || !renderer || !camera) return;
-        const w = container.clientWidth || window.innerWidth || 800;
-        const h = container.clientHeight || window.innerHeight || 600;
-        camera.aspect = w / Math.max(1, h);
+        const { width: w, height: h } = getDimensions();
+        camera.fov = w < 768 ? 54 : 46;
+        camera.aspect = w / h;
         camera.updateProjectionMatrix();
         renderer.setSize(w, h);
       };
+
+      if (typeof ResizeObserver !== 'undefined') {
+        resizeObserver = new ResizeObserver(handleResize);
+        resizeObserver.observe(container);
+      }
       window.addEventListener('resize', handleResize);
 
+      if (typeof IntersectionObserver !== 'undefined' && section) {
+        intersectionObserver = new IntersectionObserver(
+          (entries) => {
+            isInViewport = entries[0]?.isIntersecting ?? true;
+            if (isInViewport) startLoop();
+          },
+          { threshold: 0.05 }
+        );
+        intersectionObserver.observe(section);
+      }
+
+      const handleVisibilityChange = () => {
+        isPageVisible = !document.hidden;
+        if (isPageVisible) startLoop();
+      };
+      document.addEventListener('visibilitychange', handleVisibilityChange);
+
       return () => {
-        cancelAnimationFrame(animationId);
+        if (animationId) cancelAnimationFrame(animationId);
+        if (resizeObserver) resizeObserver.disconnect();
+        if (intersectionObserver) intersectionObserver.disconnect();
         window.removeEventListener('resize', handleResize);
-        if (renderer?.domElement && container.contains(renderer.domElement)) {
-          container.removeChild(renderer.domElement);
+        document.removeEventListener('visibilitychange', handleVisibilityChange);
+        if (renderer?.domElement) {
+          renderer.domElement.removeEventListener('webglcontextlost', handleContextLost);
+          if (container.contains(renderer.domElement)) {
+            container.removeChild(renderer.domElement);
+          }
         }
+        // Dispose all WebGL geometries & materials to prevent memory leaks
+        scene?.traverse((obj) => {
+          if (obj.geometry) obj.geometry.dispose();
+          if (obj.material) {
+            if (Array.isArray(obj.material)) {
+              obj.material.forEach((m) => m.dispose());
+            } else {
+              obj.material.dispose();
+            }
+          }
+        });
         renderer?.dispose();
       };
     } catch (err) {
@@ -460,7 +657,11 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
   }, [useFallback]);
 
   return (
-    <section id="hero" className="relative min-h-screen flex items-center justify-center overflow-hidden pt-20">
+    <section
+      ref={sectionRef}
+      id="hero"
+      className="relative min-h-[calc(100vh-1rem)] lg:min-h-screen flex items-center justify-center overflow-hidden pt-20 pb-14"
+    >
       {/* 3D WebGL Canvas Mount or 2D Fallback */}
       {useFallback ? (
         <HeroFallbackVisualizer phase={phase} />
@@ -468,17 +669,17 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
         <div ref={mountRef} className="absolute inset-0 z-0 pointer-events-none" />
       )}
 
-      {/* Atmospheric Vignette & Contrast Overlay */}
-      <div className="absolute inset-0 z-0 bg-gradient-to-t from-[#060911] via-transparent to-[#060911]/80 pointer-events-none" />
-      <div className="absolute inset-0 z-0 bg-gradient-to-r from-[#060911]/90 via-transparent to-[#060911]/90 pointer-events-none" />
+      {/* Subtle Atmospheric Vignette preserving 3D scene visibility while keeping left text readable */}
+      <div className="absolute inset-0 z-0 bg-gradient-to-t from-[#060911] via-transparent to-[#060911]/65 pointer-events-none" />
+      <div className="absolute inset-0 z-0 bg-gradient-to-r from-[#060911]/85 via-[#060911]/35 to-[#060911]/45 pointer-events-none" />
 
       {/* Hero Content Container */}
-      <div className="relative z-10 max-w-7xl mx-auto px-6 w-full flex flex-col lg:flex-row items-center justify-between gap-12 py-12">
+      <div className="relative z-10 max-w-[1600px] mx-auto px-5 sm:px-8 lg:px-12 w-full flex flex-col lg:flex-row items-center justify-between gap-10 lg:gap-12 py-8 lg:py-12">
         {/* Left: Typography & Value Proposition */}
-        <div className="max-w-2xl flex flex-col gap-6 text-left">
+        <div className="w-full max-w-2xl flex flex-col gap-5 sm:gap-6 text-left">
           {/* Scientific Credibility Ticker */}
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/80 border border-slate-800 text-[11px] font-mono tracking-wider text-slate-400 w-fit backdrop-blur">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse"></span>
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-slate-900/85 border border-slate-800 text-[11px] font-mono tracking-wider text-slate-300 w-fit backdrop-blur">
+            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shrink-0"></span>
             <span>GNSS • IMU • DEAD RECKONING • SENSOR FUSION • FORECASTING</span>
           </div>
 
@@ -487,9 +688,9 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
             <img
               src="/vyra-logo.png"
               alt="VYRA Logo"
-              className="h-24 sm:h-32 w-auto object-contain filter drop-shadow-2xl self-start"
+              className="h-20 sm:h-28 lg:h-32 w-auto object-contain filter drop-shadow-2xl self-start"
             />
-            <p className="text-xl sm:text-2xl font-bold text-slate-200 tracking-tight">
+            <p className="text-xl sm:text-2xl lg:text-3xl font-bold text-slate-100 tracking-tight leading-snug">
               Forecast the failure. <br className="hidden sm:inline" />
               <span className="text-transparent bg-clip-text bg-gradient-to-r from-blue-400 via-cyan-400 to-emerald-400">
                 Choose the safer navigation mode.
@@ -498,40 +699,40 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
           </div>
 
           {/* Core Technical Statement */}
-          <p className="text-sm sm:text-base text-slate-400 leading-relaxed max-w-xl font-normal">
-            VYRA predicts how <strong className="text-slate-200 font-semibold">GNSS</strong>,{' '}
-            <strong className="text-slate-200 font-semibold">HYBRID</strong>, and{' '}
-            <strong className="text-slate-200 font-semibold">dead reckoning</strong> are likely to behave
+          <p className="text-sm sm:text-base text-slate-300 leading-relaxed max-w-xl font-normal">
+            VYRA predicts how <strong className="text-white font-semibold">GNSS</strong>,{' '}
+            <strong className="text-white font-semibold">HYBRID</strong>, and{' '}
+            <strong className="text-white font-semibold">dead reckoning</strong> are likely to behave
             over the near future (3.0s lookahead horizon), then selects the navigation mode with the lowest
             predicted risk before degradation breaches safety limits.
           </p>
 
           {/* Quick High-Impact Metrics Ribbon */}
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 py-1 font-mono">
-            <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800/80 backdrop-blur">
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 py-1 font-mono">
+            <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur">
               <span className="text-[10px] text-cyan-400 uppercase tracking-wider block">ATE (V-S3a)</span>
-              <span className="text-base font-bold text-white">0.399 m</span>
-              <span className="text-[9px] text-slate-500 block">-97.7% vs GNSS</span>
+              <span className="text-base sm:text-lg font-bold text-white">0.399 m</span>
+              <span className="text-[10px] text-slate-400 block">-97.7% vs GNSS</span>
             </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800/80 backdrop-blur">
+            <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur">
               <span className="text-[10px] text-emerald-400 uppercase tracking-wider block">Lead Time</span>
-              <span className="text-base font-bold text-white">3.65 s</span>
-              <span className="text-[9px] text-slate-500 block">Pre-Outage Alert</span>
+              <span className="text-base sm:text-lg font-bold text-white">3.65 s</span>
+              <span className="text-[10px] text-slate-400 block">Pre-Outage Alert</span>
             </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800/80 backdrop-blur">
+            <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur">
               <span className="text-[10px] text-purple-400 uppercase tracking-wider block">Top-1 Accuracy</span>
-              <span className="text-base font-bold text-white">95.43%</span>
-              <span className="text-[9px] text-slate-500 block">0.056m Regret</span>
+              <span className="text-base sm:text-lg font-bold text-white">95.43%</span>
+              <span className="text-[10px] text-slate-400 block">0.056m Regret</span>
             </div>
-            <div className="p-2.5 rounded-xl bg-slate-900/70 border border-slate-800/80 backdrop-blur">
+            <div className="p-3 rounded-xl bg-slate-900/80 border border-slate-800/90 backdrop-blur">
               <span className="text-[10px] text-amber-400 uppercase tracking-wider block">Chattering</span>
-              <span className="text-base font-bold text-white">0.0%</span>
-              <span className="text-[9px] text-slate-500 block">16 Stable Handovers</span>
+              <span className="text-base sm:text-lg font-bold text-white">0.0%</span>
+              <span className="text-[10px] text-slate-400 block">16 Stable Handovers</span>
             </div>
           </div>
 
           {/* Call to Actions */}
-          <div className="flex flex-wrap items-center gap-3 pt-2">
+          <div className="flex flex-wrap items-center gap-3 pt-1">
             <button
               onClick={onLaunchPrototype}
               className="px-6 py-3.5 rounded-xl font-bold font-mono text-xs tracking-wider uppercase bg-blue-600 hover:bg-blue-500 text-white shadow-xl shadow-blue-600/30 transition transform hover:-translate-y-0.5 flex items-center gap-2"
@@ -542,7 +743,7 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
 
             <button
               onClick={onExploreClick}
-              className="px-5 py-3.5 rounded-xl font-semibold font-mono text-xs tracking-wider uppercase bg-slate-900 hover:bg-slate-800 text-slate-300 hover:text-white border border-slate-800 transition flex items-center gap-2"
+              className="px-5 py-3.5 rounded-xl font-semibold font-mono text-xs tracking-wider uppercase bg-slate-900/90 hover:bg-slate-800 text-slate-200 hover:text-white border border-slate-800 transition flex items-center gap-2"
             >
               <span>EXPLORE ARCHITECTURE</span>
               <ArrowDown className="w-4 h-4" />
@@ -552,7 +753,7 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
               href="/VYRA_COMPLETE_PROJECT_DETAILS.txt"
               target="_blank"
               rel="noopener noreferrer"
-              className="px-4 py-3.5 rounded-xl font-semibold font-mono text-xs tracking-wider uppercase bg-blue-950/40 hover:bg-blue-900/50 text-cyan-400 border border-blue-900/60 transition"
+              className="px-4 py-3.5 rounded-xl font-semibold font-mono text-xs tracking-wider uppercase bg-blue-950/50 hover:bg-blue-900/60 text-cyan-300 border border-blue-900/60 transition"
               title="Open full 6-page comprehensive research manual in a new tab"
             >
               <span>TECH SPEC (.TXT)</span>
@@ -560,8 +761,8 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
           </div>
 
           {/* 3D Phase Stepper Controls */}
-          <div className="flex items-center gap-2 pt-4 border-t border-slate-800/80 text-xs font-mono">
-            <span className="text-slate-500 text-[10px] uppercase">Sim Evolution:</span>
+          <div className="flex flex-wrap items-center gap-2 pt-4 border-t border-slate-800/80 text-xs font-mono">
+            <span className="text-slate-400 text-[10px] uppercase">Sim Evolution:</span>
             {['NORMAL', 'DEGRADED', 'BRANCHING', 'DECISION'].map((p) => (
               <button
                 key={p}
@@ -569,10 +770,10 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
                   setPhase(p);
                   setAutoPlay(false);
                 }}
-                className={`px-2 py-1 rounded text-[10px] font-bold transition ${
+                className={`px-2.5 py-1 rounded text-[10px] font-bold transition ${
                   phase === p
                     ? 'bg-blue-600 text-white'
-                    : 'bg-slate-900/60 text-slate-400 hover:text-slate-200 border border-slate-800'
+                    : 'bg-slate-900/80 text-slate-400 hover:text-slate-200 border border-slate-800'
                 }`}
               >
                 {p}
@@ -581,7 +782,7 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
             {!autoPlay && (
               <button
                 onClick={() => setAutoPlay(true)}
-                className="text-[10px] text-blue-400 hover:underline flex items-center gap-1 ml-2"
+                className="text-[10px] text-blue-400 hover:underline flex items-center gap-1 ml-1"
                 title="Resume auto simulation"
               >
                 <RotateCcw className="w-3 h-3" /> Auto
@@ -597,7 +798,7 @@ export default function Hero3D({ onExploreClick, onLaunchPrototype }) {
       </div>
 
       {/* Subtle Scroll Down Prompt */}
-      <div className="absolute bottom-6 left-1/2 -translate-x-1/2 z-10 flex flex-col items-center gap-1.5 text-slate-500 text-[10px] font-mono uppercase tracking-widest pointer-events-none">
+      <div className="hidden sm:flex absolute bottom-5 left-1/2 -translate-x-1/2 z-10 flex-col items-center gap-1 text-slate-400 text-[10px] font-mono uppercase tracking-widest pointer-events-none">
         <span>Scroll to Discover</span>
         <ArrowDown className="w-3.5 h-3.5 animate-bounce" />
       </div>

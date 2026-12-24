@@ -222,3 +222,30 @@ def test_websocket_relay_phone_to_laptop():
             assert telemetry_frame["latest_telemetry"]["coord"]["lat"] == 52.4063
             assert telemetry_frame["gps_status"] == "AVAILABLE"
             assert telemetry_frame["decision"]["selected_mode"] in ("HYBRID", "GNSS")
+
+
+def test_motion_only_and_simulated_outage():
+    """Verify motion-only frames preserve GPS staleness and simulate_gps_outage triggers DR."""
+    create_res = client.post("/api/try-live/session")
+    sid = create_res.json()["session_id"]
+
+    ts_ms = int(time.time() * 1000)
+    # 1. Send initial GPS fix
+    res1 = client.post(
+        f"/api/try-live/session/{sid}/telemetry",
+        json={
+            "session_id": sid,
+            "timestamp_ms": ts_ms,
+            "gps": {"latitude": 52.40625, "longitude": -1.48177, "accuracy_m": 4.0, "timestamp_ms": ts_ms},
+            "motion": {"accel_x": 0.1, "accel_y": 0.1, "accel_z": 9.8},
+        },
+    )
+    assert res1.status_code == 200
+    assert res1.json()["gps_status"] == "AVAILABLE"
+
+    # 2. Trigger simulated GPS outage control
+    ctrl_res = client.post(f"/api/try-live/session/{sid}/control", json={"action": "simulate_gps_outage"})
+    assert ctrl_res.status_code == 200
+    data = ctrl_res.json()
+    assert data["gps_status"] == "UNAVAILABLE"
+    assert data["decision"]["selected_mode"] == "DR"

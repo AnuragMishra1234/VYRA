@@ -46,6 +46,7 @@ export default function GpsSignalLossDemoTab({
   const [methodsUsed, setMethodsUsed] = useState(['Combined Navigation']);
   const [hasSwitched, setHasSwitched] = useState(false);
   const [switchReason, setSwitchReason] = useState('');
+  const sliceCacheRef = useRef({ key: '', epochs: new Map() });
 
   // Preload initial 30 epochs on mount so vehicle and road trajectory are instantly visible
   useEffect(() => {
@@ -92,41 +93,64 @@ export default function GpsSignalLossDemoTab({
     return () => clearInterval(timer);
   }, [isPlaying, isGpsLost, gpsLostStartEpoch, gpsLostDuration]);
 
-  // Fetch telemetry slice
+  // Fetch telemetry slice with 60-epoch lookahead buffering (avoids 10 req/s HTTP spam)
   useEffect(() => {
     let isMounted = true;
+    const cacheKey = `${gpsLostStartEpoch ?? 'none'}-${gpsLostDuration}`;
+
+    const applyEpoch = (tel) => {
+      if (!isMounted || !tel) return;
+      setCurrentTel(tel);
+      setHistory((h) => {
+        const last = h[h.length - 1];
+        if (last && last.index === tel.index && last.is_outage === tel.is_outage) return h;
+        return [...h.slice(-120), tel];
+      });
+
+      const currentMethodLabel =
+        tel.selected_mode === 'DR'
+          ? useTechnicalTerms ? 'Dead Reckoning' : 'Movement-Based Navigation'
+          : tel.selected_mode === 'GNSS'
+          ? useTechnicalTerms ? 'GNSS Direct' : 'GPS Direct'
+          : useTechnicalTerms ? 'EKF Hybrid Fusion' : 'Combined Navigation';
+
+      setMethodsUsed((prev) =>
+        prev.includes(currentMethodLabel) ? prev : [...prev, currentMethodLabel]
+      );
+
+      if (isGpsLost && tel.selected_mode === 'DR' && !hasSwitched) {
+        setHasSwitched(true);
+        setSwitchReason(
+          'GPS observations unavailable. VYRA selected Movement-Based Navigation to continue tracking vehicle.'
+        );
+      }
+    };
+
     async function loadEpoch() {
+      if (sliceCacheRef.current.key !== cacheKey) {
+        sliceCacheRef.current = { key: cacheKey, epochs: new Map() };
+      }
+
+      const cached = sliceCacheRef.current.epochs.get(currentIndex);
+      if (cached) {
+        applyEpoch(cached);
+        return;
+      }
+
       const slice = await fetchSimulationSlice(
         currentIndex,
-        1,
+        60,
         gpsLostStartEpoch,
         gpsLostDuration
       );
-      if (isMounted && slice?.epochs && slice.epochs.length > 0) {
-        const tel = slice.epochs[0];
-        setCurrentTel(tel);
-        setHistory((h) => [...h.slice(-120), tel]);
+      if (!isMounted || !slice?.epochs || slice.epochs.length === 0) return;
 
-        // Method tracking
-        const currentMethodLabel =
-          tel.selected_mode === 'DR'
-            ? useTechnicalTerms ? 'Dead Reckoning' : 'Movement-Based Navigation'
-            : tel.selected_mode === 'GNSS'
-            ? useTechnicalTerms ? 'GNSS Direct' : 'GPS Direct'
-            : useTechnicalTerms ? 'EKF Hybrid Fusion' : 'Combined Navigation';
-
-        setMethodsUsed((prev) =>
-          prev.includes(currentMethodLabel) ? prev : [...prev, currentMethodLabel]
-        );
-
-        if (isGpsLost && tel.selected_mode === 'DR' && !hasSwitched) {
-          setHasSwitched(true);
-          setSwitchReason(
-            'GPS observations unavailable. VYRA selected Movement-Based Navigation to continue tracking vehicle.'
-          );
-        }
+      if (sliceCacheRef.current.key === cacheKey) {
+        slice.epochs.forEach((ep) => sliceCacheRef.current.epochs.set(ep.index, ep));
       }
+      applyEpoch(slice.epochs[0]);
     }
+
     loadEpoch();
     return () => {
       isMounted = false;

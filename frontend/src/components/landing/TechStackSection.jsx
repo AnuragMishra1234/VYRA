@@ -54,19 +54,19 @@ export default function TechStackSection() {
   ];
 
   return (
-    <section id="stack" className="py-24 bg-[#060911] border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="stack" className="py-20 lg:py-24 bg-[#060911] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-14 text-left">
+        <div className="max-w-3xl mb-12 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-cyan-400 tracking-widest mb-3">
             <Layers className="w-3.5 h-3.5" />
             <span>Production Architecture &amp; Stack</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             Engineering Rigor. <br />
             <span className="text-slate-400">From Math to Production.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             A cohesive stack engineered for sub-2ms inference latency, zero data leakage,
             and 10 Hz real-time synchronized vehicle state estimation.
           </p>

@@ -72,26 +72,26 @@ export default function HowVyraThinks() {
   ];
 
   return (
-    <section id="mechanism" className="py-24 bg-[#080d18] border-b border-slate-800/80 relative">
-      <div className="max-w-6xl mx-auto px-6">
+    <section id="mechanism" className="py-20 lg:py-24 bg-[#080d18] border-b border-slate-800/80 relative">
+      <div className="max-w-[1480px] mx-auto px-5 sm:px-8 lg:px-12">
         {/* Section Header */}
-        <div className="max-w-3xl mb-16 text-left">
+        <div className="max-w-3xl mb-14 text-left">
           <div className="inline-flex items-center gap-2 text-xs font-mono uppercase text-blue-400 tracking-widest mb-3">
             <Cpu className="w-3.5 h-3.5" />
             <span>Causal Algorithmic Pipeline</span>
           </div>
-          <h2 className="text-3xl sm:text-5xl font-black text-white tracking-tight uppercase font-mono">
+          <h2 className="text-3xl sm:text-4xl lg:text-5xl font-black text-white tracking-tight uppercase font-mono">
             How VYRA Thinks. <br />
             <span className="text-slate-400">Step by Step.</span>
           </h2>
-          <p className="text-xs sm:text-sm text-slate-400 mt-4 leading-relaxed font-normal">
+          <p className="text-sm sm:text-base text-slate-300 mt-4 leading-relaxed font-normal">
             A strictly causal, 8-stage sequence that transforms raw inertial and satellite streams
             into robust, anticipatory mode-selection decisions.
           </p>
         </div>
 
         {/* Step-by-Step Flow Pipeline */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 mb-10">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 mb-10">
           {steps.map((step, idx) => {
             const Icon = step.icon;
             const isActive = activeStep === idx;
@@ -99,7 +99,7 @@ export default function HowVyraThinks() {
               <div
                 key={step.id}
                 onClick={() => setActiveStep(idx)}
-                className={`p-4 rounded-xl border transition cursor-pointer flex flex-col justify-between ${
+                className={`p-5 rounded-xl border transition cursor-pointer flex flex-col justify-between ${
                   isActive
                     ? 'bg-blue-950/20 border-blue-500/60 ring-2 ring-blue-500/20 shadow-lg'
                     : 'bg-slate-900/40 border-slate-800/80 hover:border-slate-700'
@@ -108,27 +108,27 @@ export default function HowVyraThinks() {
                 <div>
                   <div className="flex items-center justify-between mb-3 text-xs font-mono">
                     <span className="text-slate-500 font-bold">0{idx + 1}</span>
-                    <span className="text-[10px] uppercase text-cyan-400 bg-slate-950 px-1.5 py-0.5 rounded border border-slate-800">
+                    <span className="text-[10px] uppercase text-cyan-400 bg-slate-950 px-2 py-0.5 rounded border border-slate-800">
                       {step.tag}
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2.5 mb-2">
+                  <div className="flex items-center gap-2.5 mb-2.5">
                     <div
-                      className={`w-7 h-7 rounded-lg flex items-center justify-center ${
+                      className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
                         isActive ? 'bg-blue-600 text-white' : 'bg-slate-800 text-slate-400'
                       }`}
                     >
-                      <Icon className="w-3.5 h-3.5" />
+                      <Icon className="w-4 h-4" />
                     </div>
-                    <h3 className="font-mono text-xs font-bold text-slate-200">{step.title}</h3>
+                    <h3 className="font-mono text-sm font-bold text-slate-100">{step.title}</h3>
                   </div>
 
-                  <div className="text-[11px] font-mono text-blue-300 bg-slate-950/80 px-2 py-1 rounded border border-slate-800/60 mb-2 truncate">
+                  <div className="text-xs font-mono text-blue-300 bg-slate-950/80 px-2.5 py-1.5 rounded border border-slate-800/60 mb-2.5 truncate">
                     {step.math}
                   </div>
 
-                  <p className="text-[11px] text-slate-400 leading-relaxed font-normal">
+                  <p className="text-xs sm:text-sm text-slate-300 leading-relaxed font-normal">
                     {step.desc}
                   </p>
                 </div>

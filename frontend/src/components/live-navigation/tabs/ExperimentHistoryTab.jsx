@@ -111,7 +111,7 @@ export default function ExperimentHistoryTab({
             </button>
           </div>
 
-          <div className="grid grid-cols-2 gap-4 text-xs font-mono">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs font-mono">
             {compareRuns.map((r, i) => (
               <div key={r.id} className="bg-slate-950/80 rounded-xl p-4 border border-slate-800 space-y-2">
                 <div className="flex justify-between items-center text-cyan-300 font-bold">

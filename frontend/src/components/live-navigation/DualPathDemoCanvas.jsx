@@ -23,8 +23,9 @@ export default function DualPathDemoCanvas({
   const [offset, setOffset] = useState({ x: 0, y: 0 });
   const [isDragging, setIsDragging] = useState(false);
   const [dragStart, setDragStart] = useState({ x: 0, y: 0 });
+  const [canvasSize, setCanvasSize] = useState({ width: 960, height: 500 });
 
-  // Responsive canvas sizing
+  // Responsive canvas sizing via ResizeObserver
   useEffect(() => {
     const updateSize = () => {
       if (containerRef.current && canvasRef.current) {
@@ -33,12 +34,21 @@ export default function DualPathDemoCanvas({
         if (canvasRef.current.width !== w || canvasRef.current.height !== h) {
           canvasRef.current.width = w;
           canvasRef.current.height = h;
+          setCanvasSize({ width: w, height: h });
         }
       }
     };
     updateSize();
+    let ro = null;
+    if (typeof ResizeObserver !== 'undefined' && containerRef.current) {
+      ro = new ResizeObserver(updateSize);
+      ro.observe(containerRef.current);
+    }
     window.addEventListener('resize', updateSize);
-    return () => window.removeEventListener('resize', updateSize);
+    return () => {
+      if (ro) ro.disconnect();
+      window.removeEventListener('resize', updateSize);
+    };
   }, []);
 
   // Main Canvas Rendering Loop
@@ -350,7 +360,7 @@ export default function DualPathDemoCanvas({
     ctx.fillStyle = '#94a3b8';
     ctx.font = '10px monospace';
     ctx.fillText('50 meters', scaleX + scaleBarPx / 2 - 25, scaleY - 6);
-  }, [telemetry, history, pathsData, zoom, offset, isGpsLost, gpsLostCoord]);
+  }, [telemetry, history, pathsData, zoom, offset, isGpsLost, gpsLostCoord, canvasSize]);
 
   // Mouse Pan Handlers
   const handleMouseDown = (e) => {
@@ -398,8 +408,8 @@ export default function DualPathDemoCanvas({
         )}
       </div>
 
-      {/* Top Right: Method Legend (Plain Language & Optional Tech Name) */}
-      <div className="absolute top-4 right-4 z-10 bg-slate-900/95 backdrop-blur-md border border-slate-800 rounded-xl p-3 space-y-2 text-xs font-mono shadow-xl max-w-[280px]">
+      {/* Top Right (Desktop) / Below Status (Mobile): Method Legend */}
+      <div className="absolute top-14 left-4 sm:top-4 sm:left-auto sm:right-4 z-10 bg-slate-900/95 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 sm:p-3 space-y-1.5 sm:space-y-2 text-[11px] sm:text-xs font-mono shadow-xl max-w-[235px] sm:max-w-[280px]">
         <div className="text-[10px] uppercase font-bold text-slate-400 pb-1 border-b border-slate-800 flex items-center justify-between">
           <span>Navigation Mode</span>
           <Compass className="w-3 h-3 text-cyan-400" />

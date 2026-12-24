@@ -19,7 +19,33 @@ import {
   runFallbackFaultExperiment,
 } from './liveNavFallback';
 
-const API_BASE = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && window.__VYRA_API_URL__) || '';
+const rawApiBase = import.meta.env.VITE_API_URL || (typeof window !== 'undefined' && window.__VYRA_API_URL__) || '';
+const API_BASE = rawApiBase.replace(/\/+$/, '');
+
+export function getApiBase() {
+  return API_BASE;
+}
+
+export function getWsBaseUrl() {
+  const rawWsUrl = import.meta.env.VITE_WS_URL || (typeof window !== 'undefined' && window.__VYRA_WS_URL__) || '';
+  if (rawWsUrl) {
+    const cleaned = rawWsUrl.replace(/\/+$/, '').replace(/\/api\/playback\/stream$/, '');
+    if (typeof window !== 'undefined' && window.location.protocol === 'https:' && cleaned.startsWith('ws://')) {
+      return cleaned.replace(/^ws:\/\//, 'wss://');
+    }
+    return cleaned;
+  }
+  if (API_BASE) {
+    const wsProto = API_BASE.startsWith('https:') ? 'wss:' : 'ws:';
+    const hostPart = API_BASE.replace(/^https?:\/\//, '').replace(/\/+$/, '');
+    return `${wsProto}//${hostPart}`;
+  }
+  if (typeof window !== 'undefined') {
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}`;
+  }
+  return 'ws://127.0.0.1:8000';
+}
 
 export async function fetchHealth() {
   try {
@@ -105,18 +131,10 @@ export async function fetchFiguresCatalog() {
 }
 
 export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
-  const customWsUrl = import.meta.env.VITE_WS_URL || (typeof window !== 'undefined' && window.__VYRA_WS_URL__);
-  let wsUrl;
-  if (customWsUrl) {
-    wsUrl = customWsUrl.endsWith('/stream') ? customWsUrl : `${customWsUrl.replace(/\/+$/, '')}/api/playback/stream`;
-  } else if (API_BASE) {
-    const wsProto = API_BASE.startsWith('https:') ? 'wss:' : 'ws:';
-    const hostPart = API_BASE.replace(/^https?:\/\//, '').replace(/\/+$/, '');
-    wsUrl = `${wsProto}//${hostPart}/api/playback/stream`;
-  } else {
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    wsUrl = `${protocol}//${window.location.host}/api/playback/stream`;
-  }
+  const rawWsUrl = import.meta.env.VITE_WS_URL || (typeof window !== 'undefined' && window.__VYRA_WS_URL__) || '';
+  const wsUrl = rawWsUrl && rawWsUrl.endsWith('/stream')
+    ? rawWsUrl
+    : `${getWsBaseUrl()}/api/playback/stream`;
 
   let socket = null;
   let isClosedIntentionally = false;
@@ -423,32 +441,23 @@ export async function createTryLiveSession(port = 8000, hostOverride = null) {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ client_name: 'Laptop Dashboard', host_override: hostOverride }),
-      signal: AbortSignal.timeout(5000),
+      signal: AbortSignal.timeout(10000),
     });
-    if (!res.ok) throw new Error(`Create TryLive session failed: ${res.statusText}`);
+    if (!res.ok) throw new Error(`Create TryLive session failed: ${res.status} ${res.statusText}`);
     return await res.json();
   } catch (err) {
-    console.warn('Backend createTryLiveSession failed, creating client fallback session:', err);
-    const randId = `SES-${Math.random().toString(36).substring(2, 8).toUpperCase()}`;
-    const localHost = typeof window !== 'undefined' ? window.location.hostname : '127.0.0.1';
+    console.warn('Backend createTryLiveSession failed:', err);
     return {
-      session_id: randId,
-      status: 'WAITING_FOR_PHONE',
-      created_at: Date.now() / 1000,
-      local_ips: [localHost],
-      connection_urls: {
-        primary_lan: `http://${localHost}:${port}/try-live/mobile?session=${randId}`,
-        localhost: `http://localhost:${port}/try-live/mobile?session=${randId}`,
-        all_lan: [`http://${localHost}:${port}/try-live/mobile?session=${randId}`],
-      },
+      offline: true,
+      error: err?.message || 'Unable to reach TRY-LIVE backend server.',
     };
   }
 }
 
 export async function fetchTryLiveStatus(sessionId) {
   try {
-    const res = await fetch(`${API_BASE}/api/try-live/session/${sessionId}`, {
-      signal: AbortSignal.timeout(3000),
+    const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}`, {
+      signal: AbortSignal.timeout(4000),
     });
     if (!res.ok) throw new Error(`Fetch TryLive status failed: ${res.statusText}`);
     return await res.json();
@@ -459,11 +468,11 @@ export async function fetchTryLiveStatus(sessionId) {
 
 export async function sendTryLiveControl(sessionId, action) {
   try {
-    const res = await fetch(`${API_BASE}/api/try-live/session/${sessionId}/control`, {
+    const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}/control`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action }),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error(`Send TryLive control failed: ${res.statusText}`);
     return await res.json();
@@ -475,11 +484,11 @@ export async function sendTryLiveControl(sessionId, action) {
 
 export async function postTryLiveTelemetry(sessionId, payload) {
   try {
-    const res = await fetch(`${API_BASE}/api/try-live/session/${sessionId}/telemetry`, {
+    const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}/telemetry`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(4000),
+      signal: AbortSignal.timeout(5000),
     });
     if (!res.ok) throw new Error(`Post TryLive telemetry failed: ${res.statusText}`);
     return await res.json();
@@ -489,14 +498,21 @@ export async function postTryLiveTelemetry(sessionId, payload) {
 }
 
 export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClose, onError) {
-  let wsUrl;
-  const protocol = typeof window !== 'undefined' && window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-  const host = typeof window !== 'undefined' ? window.location.host : '127.0.0.1:8000';
-  wsUrl = `${protocol}//${host}/api/try-live/ws/${sessionId}/${role}`;
+  const wsUrl = `${getWsBaseUrl()}/api/try-live/ws/${encodeURIComponent(sessionId)}/${encodeURIComponent(role)}`;
 
   let socket = null;
   let isClosedIntentionally = false;
+  let retryDelay = 2000;
+  const maxRetryDelay = 15000;
   let retryTimer = null;
+  let pingTimer = null;
+
+  function clearHeartbeat() {
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
 
   function connect() {
     if (isClosedIntentionally) return;
@@ -504,12 +520,24 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
       socket = new WebSocket(wsUrl);
 
       socket.onopen = () => {
+        retryDelay = 2000;
+        clearHeartbeat();
+        pingTimer = setInterval(() => {
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(JSON.stringify({ type: 'ping', t: Date.now() }));
+            } catch {
+              // ignore ping send errors
+            }
+          }
+        }, 20000);
         if (onOpen) onOpen();
       };
 
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          if (data?.type === 'pong') return;
           if (onMessage) onMessage(data);
         } catch (ex) {
           console.warn('Failed parsing TryLive WS message:', ex);
@@ -521,14 +549,19 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
       };
 
       socket.onclose = () => {
+        clearHeartbeat();
         if (onClose) onClose();
         if (!isClosedIntentionally) {
-          retryTimer = setTimeout(connect, 3000);
+          retryTimer = setTimeout(connect, retryDelay);
+          retryDelay = Math.min(Math.round(retryDelay * 1.5), maxRetryDelay);
         }
       };
     } catch (err) {
+      clearHeartbeat();
+      if (onError) onError(err);
       if (!isClosedIntentionally) {
-        retryTimer = setTimeout(connect, 3000);
+        retryTimer = setTimeout(connect, retryDelay);
+        retryDelay = Math.min(Math.round(retryDelay * 1.5), maxRetryDelay);
       }
     }
   }
@@ -543,8 +576,10 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
       }
       return false;
     },
+    isOpen: () => Boolean(socket && socket.readyState === WebSocket.OPEN),
     close: () => {
       isClosedIntentionally = true;
+      clearHeartbeat();
       if (retryTimer) clearTimeout(retryTimer);
       if (socket) socket.close();
     },
