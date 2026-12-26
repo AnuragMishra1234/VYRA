@@ -9,7 +9,6 @@ export default defineConfig({
       output: {
         manualChunks: {
           'react-vendor': ['react', 'react-dom'],
-          'three-vendor': ['three'],
           'plotly-vendor': ['plotly.js-dist-min'],
           'leaflet-vendor': ['leaflet'],
         },
