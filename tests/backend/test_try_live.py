@@ -249,3 +249,28 @@ def test_motion_only_and_simulated_outage():
     data = ctrl_res.json()
     assert data["gps_status"] == "UNAVAILABLE"
     assert data["decision"]["selected_mode"] == "DR"
+
+
+def test_refresh_location_control_and_coordinate_move():
+    """Verify refresh_location forwards to phone_ws and coordinate moves update telemetry."""
+    create_res = client.post("/api/try-live/session")
+    sid = create_res.json()["session_id"]
+
+    with client.websocket_connect(f"/api/try-live/ws/{sid}/phone") as phone_ws:
+        ctrl_res = client.post(f"/api/try-live/session/{sid}/control", json={"action": "refresh_location"})
+        assert ctrl_res.status_code == 200
+        forwarded = phone_ws.receive_json()
+        assert forwarded == {"type": "control", "action": "refresh_location"}
+
+        ts_ms = int(time.time() * 1000)
+        res_move = client.post(
+            f"/api/try-live/session/{sid}/telemetry",
+            json={
+                "session_id": sid,
+                "timestamp_ms": ts_ms,
+                "gps": {"latitude": 28.6139, "longitude": 77.2090, "accuracy_m": 6.5, "timestamp_ms": ts_ms},
+            },
+        )
+        assert res_move.status_code == 200
+        assert res_move.json()["latest_telemetry"]["coord"]["lat"] == 28.6139
+        assert res_move.json()["latest_telemetry"]["coord"]["lon"] == 77.2090

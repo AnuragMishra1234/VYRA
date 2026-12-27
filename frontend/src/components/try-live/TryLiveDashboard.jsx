@@ -28,10 +28,12 @@ import {
   Crosshair,
   Sliders,
   Sparkles,
+  RefreshCw,
 } from 'lucide-react';
 import {
   createTryLiveSession,
   fetchTryLiveStatus,
+  fetchTryLiveHistory,
   sendTryLiveControl,
   createTryLiveWebSocket,
 } from '../../services/api';
@@ -50,7 +52,9 @@ export default function TryLiveDashboard({
   const [customHost, setCustomHost] = useState('');
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
+  const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
   const lastTelemetryTsRef = useRef(null);
+  const lastCenteredCoordRef = useRef(null);
 
   // Live Telemetry & Decisions
   const [telemetry, setTelemetry] = useState(null);
@@ -91,21 +95,122 @@ export default function TryLiveDashboard({
     return `${proto}//${trimmed}${portSuffix}/try-live/mobile?session=${sid}`;
   };
 
-  // 1. Initialize Tracking Session on Mount (retries automatically if backend is waking up)
+  const SESSION_STORAGE_KEY = 'vyra_try_live_session_id';
+  const LOCAL_IPS_STORAGE_KEY = 'vyra_try_live_local_ips';
+
+  const getHostSelectionContext = () => {
+    const hostname = window.location.hostname;
+    const isLocalHost =
+      hostname === 'localhost' ||
+      hostname === '127.0.0.1' ||
+      /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
+    const isHostedPublic = window.location.protocol === 'https:' || !isLocalHost;
+    const port = window.location.port
+      ? parseInt(window.location.port, 10)
+      : (window.location.protocol === 'https:' ? 443 : 8000);
+    return { isHostedPublic, port };
+  };
+
+  const applyStatusFrameData = (data) => {
+    if (!data) return;
+    if (data.status) setSessionStatus(data.status);
+    if (data.gps_status) setGpsStatus(data.gps_status);
+    if (data.motion_status) setMotionStatus(data.motion_status);
+    if (data.packet_rate_hz !== undefined) setPacketRate(data.packet_rate_hz);
+    if (data.packet_count !== undefined) setPacketCount(data.packet_count);
+    if (data.decision) setDecision(data.decision);
+    if (data.decision?.motion_activity) setMotionActivity(data.decision.motion_activity);
+
+    if (data.latest_telemetry) {
+      setTelemetry(data.latest_telemetry);
+      const ts = data.latest_telemetry.timestamp;
+      if (data.latest_telemetry.coord && ts && ts !== lastTelemetryTsRef.current) {
+        lastTelemetryTsRef.current = ts;
+        const newLat = data.latest_telemetry.coord.lat;
+        const newLon = data.latest_telemetry.coord.lon;
+        setHistoryTrail((prev) => {
+          const last = prev[prev.length - 1];
+          if (last && last.lat === newLat && last.lon === newLon) {
+            return prev;
+          }
+          return [
+            ...prev.slice(-300),
+            {
+              lat: newLat,
+              lon: newLon,
+              mode: data.latest_telemetry.selected_mode || 'HYBRID',
+              accuracy_m: data.latest_telemetry.accuracy_m,
+              timestamp: ts,
+            },
+          ];
+        });
+      }
+    }
+
+    if (data.recent_events && data.recent_events.length > 0) {
+      setEvents(data.recent_events);
+    }
+  };
+
+  const hydrateTrailFromHistory = async (sid) => {
+    const histRes = await fetchTryLiveHistory(sid);
+    if (!histRes || !Array.isArray(histRes.history)) return;
+    const restoredPoints = [];
+    for (const item of histRes.history) {
+      if (!item?.coord) continue;
+      const prev = restoredPoints[restoredPoints.length - 1];
+      if (prev && prev.lat === item.coord.lat && prev.lon === item.coord.lon) continue;
+      restoredPoints.push({
+        lat: item.coord.lat,
+        lon: item.coord.lon,
+        mode: item.selected_mode || 'HYBRID',
+        accuracy_m: item.accuracy_m,
+        timestamp: item.timestamp,
+      });
+    }
+    if (restoredPoints.length > 0) {
+      setHistoryTrail(restoredPoints.slice(-300));
+    }
+  };
+
+  // 1. Initialize or Reuse Tracking Session on Mount (prevents unnecessary new sessions on reload)
   useEffect(() => {
     let isMounted = true;
     let retryTimer = null;
 
     async function initSession() {
-      const hostname = window.location.hostname;
-      const isLocalHost =
-        hostname === 'localhost' ||
-        hostname === '127.0.0.1' ||
-        /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(hostname);
-      const isHostedPublic = window.location.protocol === 'https:' || !isLocalHost;
-      const port = window.location.port
-        ? parseInt(window.location.port, 10)
-        : (window.location.protocol === 'https:' ? 443 : 8000);
+      const { isHostedPublic, port } = getHostSelectionContext();
+
+      // Check URL ?session= or saved sessionStorage/localStorage first
+      const searchParams = new URLSearchParams(window.location.search);
+      const savedSid =
+        searchParams.get('session') ||
+        (typeof window !== 'undefined' ? window.localStorage.getItem(SESSION_STORAGE_KEY) : null);
+
+      if (savedSid) {
+        const existingSnap = await fetchTryLiveStatus(savedSid);
+        if (!isMounted) return;
+        if (existingSnap && existingSnap.session_id) {
+          let cachedIps = [];
+          try {
+            cachedIps = JSON.parse(window.localStorage.getItem(LOCAL_IPS_STORAGE_KEY) || '[]');
+          } catch {
+            cachedIps = [];
+          }
+          setSessionError(null);
+          setSession({ session_id: existingSnap.session_id, local_ips: cachedIps });
+          setSessionId(existingSnap.session_id);
+          applyStatusFrameData(existingSnap);
+          hydrateTrailFromHistory(existingSnap.session_id);
+
+          const primary = isHostedPublic
+            ? window.location.origin
+            : (cachedIps.length > 0 ? cachedIps[0] : window.location.hostname || '127.0.0.1');
+          setSelectedHost(primary);
+          generateQr(primary, existingSnap.session_id);
+          return;
+        }
+      }
 
       const res = await createTryLiveSession(port);
       if (!isMounted) return;
@@ -114,6 +219,13 @@ export default function TryLiveDashboard({
         setSessionError(res?.error || 'Connecting to TRY-LIVE backend...');
         retryTimer = setTimeout(initSession, 4000);
         return;
+      }
+
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, res.session_id);
+        window.localStorage.setItem(LOCAL_IPS_STORAGE_KEY, JSON.stringify(res.local_ips || []));
+      } catch {
+        // ignore storage quota errors
       }
 
       setSessionError(null);
@@ -133,6 +245,52 @@ export default function TryLiveDashboard({
       if (retryTimer) clearTimeout(retryTimer);
     };
   }, []);
+
+  const handleNewSession = async () => {
+    const { isHostedPublic, port } = getHostSelectionContext();
+    setSessionError(null);
+    const res = await createTryLiveSession(port);
+    if (!res || res.offline || !res.session_id) {
+      setSessionError(res?.error || 'Unable to create new TRY-LIVE session.');
+      return;
+    }
+
+    try {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, res.session_id);
+      window.localStorage.setItem(LOCAL_IPS_STORAGE_KEY, JSON.stringify(res.local_ips || []));
+    } catch {
+      // ignore storage errors
+    }
+
+    lastTelemetryTsRef.current = null;
+    lastCenteredCoordRef.current = null;
+    setTelemetry(null);
+    setHistoryTrail([]);
+    setEvents([]);
+    setDecision(null);
+    setPacketCount(0);
+    setPacketRate(0);
+    setSessionStatus('WAITING_FOR_PHONE');
+    setGpsStatus('UNAVAILABLE');
+    setMotionStatus('IDLE');
+    if (breadcrumbPolylineRef.current) breadcrumbPolylineRef.current.setLatLngs([]);
+    if (markerRef.current) {
+      markerRef.current.remove();
+      markerRef.current = null;
+    }
+    if (accuracyCircleRef.current) {
+      accuracyCircleRef.current.remove();
+      accuracyCircleRef.current = null;
+    }
+
+    setSession(res);
+    setSessionId(res.session_id);
+    const primary = isHostedPublic
+      ? window.location.origin
+      : (res.local_ips && res.local_ips.length > 0 ? res.local_ips[0] : window.location.hostname || '127.0.0.1');
+    setSelectedHost(primary);
+    generateQr(primary, res.session_id);
+  };
 
   // 2. Generate QR Code when Host or Session changes
   const generateQr = async (host, sid) => {
@@ -178,51 +336,10 @@ export default function TryLiveDashboard({
   useEffect(() => {
     if (!sessionId) return;
 
-    const applyStatusFrame = (data) => {
-      if (!data) return;
-      if (data.status) setSessionStatus(data.status);
-      if (data.gps_status) setGpsStatus(data.gps_status);
-      if (data.motion_status) setMotionStatus(data.motion_status);
-      if (data.packet_rate_hz !== undefined) setPacketRate(data.packet_rate_hz);
-      if (data.packet_count !== undefined) setPacketCount(data.packet_count);
-      if (data.decision) setDecision(data.decision);
-      if (data.decision?.motion_activity) setMotionActivity(data.decision.motion_activity);
-
-      if (data.latest_telemetry) {
-        setTelemetry(data.latest_telemetry);
-        const ts = data.latest_telemetry.timestamp;
-        if (data.latest_telemetry.coord && ts && ts !== lastTelemetryTsRef.current) {
-          lastTelemetryTsRef.current = ts;
-          const newLat = data.latest_telemetry.coord.lat;
-          const newLon = data.latest_telemetry.coord.lon;
-          setHistoryTrail((prev) => {
-            const last = prev[prev.length - 1];
-            if (last && last.lat === newLat && last.lon === newLon) {
-              return prev;
-            }
-            return [
-              ...prev.slice(-300),
-              {
-                lat: newLat,
-                lon: newLon,
-                mode: data.latest_telemetry.selected_mode || 'HYBRID',
-                accuracy_m: data.latest_telemetry.accuracy_m,
-                timestamp: ts,
-              },
-            ];
-          });
-        }
-      }
-
-      if (data.recent_events && data.recent_events.length > 0) {
-        setEvents(data.recent_events);
-      }
-    };
-
     const ws = createTryLiveWebSocket(
       sessionId,
       'laptop',
-      applyStatusFrame,
+      applyStatusFrameData,
       () => setWsConnected(true),
       () => setWsConnected(false),
       () => setWsConnected(false)
@@ -231,7 +348,7 @@ export default function TryLiveDashboard({
     const pollTimer = setInterval(async () => {
       if (!ws.isOpen()) {
         const statusSnap = await fetchTryLiveStatus(sessionId);
-        if (statusSnap) applyStatusFrame(statusSnap);
+        if (statusSnap) applyStatusFrameData(statusSnap);
       }
     }, 3000);
 
@@ -388,9 +505,20 @@ export default function TryLiveDashboard({
       }
     }
 
-    // D. Auto Follow
+    // D. Auto Follow (only move map camera when coordinates actually change so 5 Hz motion packets don't cancel panning)
     if (autoFollow) {
-      map.panTo([lat, lon], { animate: true, duration: 0.5 });
+      const prevCenter = lastCenteredCoordRef.current;
+      const coordChanged = !prevCenter || prevCenter.lat !== lat || prevCenter.lon !== lon;
+      if (coordChanged) {
+        map.invalidateSize();
+        const currentDist = map.getCenter().distanceTo([lat, lon]);
+        if (!prevCenter || currentDist > 250) {
+          map.setView([lat, lon], Math.max(map.getZoom(), 16), { animate: false });
+        } else {
+          map.panTo([lat, lon], { animate: true, duration: 0.4 });
+        }
+        lastCenteredCoordRef.current = { lat, lon };
+      }
     }
   }, [telemetry, autoFollow, historyTrail]);
 
@@ -401,6 +529,33 @@ export default function TryLiveDashboard({
       breadcrumbPolylineRef.current.setLatLngs([]);
     }
     await sendTryLiveControl(sessionId, 'clear_trail');
+  };
+
+  const handleRefreshLocation = async () => {
+    if (!sessionId) return;
+    setIsRefreshingLocation(true);
+    setAutoFollow(true);
+    lastCenteredCoordRef.current = null;
+    try {
+      mapInstanceRef.current?.invalidateSize();
+      if (telemetry?.coord && mapInstanceRef.current) {
+        mapInstanceRef.current.setView(
+          [telemetry.coord.lat, telemetry.coord.lon],
+          Math.max(mapInstanceRef.current.getZoom(), 16),
+          { animate: true }
+        );
+        lastCenteredCoordRef.current = {
+          lat: telemetry.coord.lat,
+          lon: telemetry.coord.lon,
+        };
+      }
+      await sendTryLiveControl(sessionId, 'refresh_location');
+      const snap = await fetchTryLiveStatus(sessionId);
+      if (snap) applyStatusFrameData(snap);
+      await hydrateTrailFromHistory(sessionId);
+    } finally {
+      setTimeout(() => setIsRefreshingLocation(false), 500);
+    }
   };
 
   const handleSimulateOutage = async () => {
@@ -606,6 +761,15 @@ export default function TryLiveDashboard({
                     <ExternalLink className="w-3.5 h-3.5" />
                     <span>Open Phone Tab</span>
                   </a>
+
+                  <button
+                    onClick={handleNewSession}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition"
+                    title="Generate a brand-new QR session ID (otherwise your current session stays active across page reloads)"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
+                    <span>New Session</span>
+                  </button>
                 </div>
               </div>
             </div>
@@ -832,9 +996,23 @@ export default function TryLiveDashboard({
               </div>
 
               {/* Map Layer & Controls */}
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
-                  onClick={() => setAutoFollow(!autoFollow)}
+                  onClick={handleRefreshLocation}
+                  disabled={!sessionId || isRefreshingLocation}
+                  className="px-2.5 py-1 rounded text-[11px] bg-slate-950 hover:bg-slate-800 disabled:opacity-50 border border-slate-700 text-cyan-300 flex items-center gap-1.5 transition"
+                  title="Request fresh GPS fix from paired phone and re-center map"
+                >
+                  <RefreshCw className={`w-3 h-3 ${isRefreshingLocation ? 'animate-spin' : ''}`} />
+                  <span>Refresh Location</span>
+                </button>
+
+                <button
+                  onClick={() => {
+                    const next = !autoFollow;
+                    setAutoFollow(next);
+                    if (next) lastCenteredCoordRef.current = null;
+                  }}
                   className={`px-2.5 py-1 rounded text-[11px] border flex items-center gap-1.5 transition ${
                     autoFollow
                       ? 'bg-cyan-950/80 border-cyan-500/60 text-cyan-300'
@@ -871,23 +1049,45 @@ export default function TryLiveDashboard({
             <div className="relative flex-1 min-h-[460px] w-full bg-[#060a14]">
               <div ref={mapContainerRef} className="absolute inset-0 w-full h-full" />
 
-              {/* Live Overlay: Current Fix Pill */}
-              <div className="absolute top-4 left-4 z-[500] bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 text-xs font-mono shadow-xl space-y-1">
-                <div className="flex items-center gap-2 text-slate-300">
+              {/* Live Overlay: Current Fix & What Happened Pill */}
+              <div className="absolute top-4 left-4 right-4 sm:right-auto sm:max-w-sm z-[500] bg-slate-900/92 backdrop-blur-md border border-slate-800 rounded-xl p-2.5 text-xs font-mono shadow-xl space-y-1">
+                <div className="flex items-center gap-2 text-slate-200">
                   <div
-                    className={`w-2 h-2 rounded-full ${
-                      telemetry?.coord ? 'bg-emerald-400 animate-ping' : 'bg-slate-600'
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      gpsStatus === 'AVAILABLE' && telemetry?.coord
+                        ? 'bg-emerald-400 animate-ping'
+                        : gpsStatus === 'UPDATE_DELAYED' || gpsStatus === 'WEAK'
+                        ? 'bg-amber-400 animate-pulse'
+                        : telemetry?.coord
+                        ? 'bg-rose-400'
+                        : 'bg-slate-600'
                     }`}
                   />
-                  <span>
+                  <span className="font-semibold">
                     {telemetry?.coord
                       ? `${telemetry.coord.lat.toFixed(5)}°, ${telemetry.coord.lon.toFixed(5)}°`
                       : 'Waiting for GPS fix...'}
                   </span>
                 </div>
+                <div className="text-[10px] text-slate-300 leading-snug">
+                  {gpsStatus === 'AVAILABLE' && telemetry?.coord
+                    ? `GPS locked (${decision?.selected_mode || 'HYBRID'}) • ${
+                        telemetry?.gps?.speed_mps !== null && telemetry?.gps?.speed_mps !== undefined
+                          ? `${(telemetry.gps.speed_mps * 3.6).toFixed(1)} km/h`
+                          : motionActivity
+                      }`
+                    : gpsStatus === 'UPDATE_DELAYED'
+                    ? 'GPS update delayed (>2.5s) — holding last fix & using DR'
+                    : gpsStatus === 'WEAK'
+                    ? 'GPS signal weak (>15m) — relying on DR stabilization'
+                    : telemetry?.coord
+                    ? 'GPS lost — switched to Movement-Based (DR)'
+                    : 'Start tracking on your phone to stream live fixes'}
+                </div>
                 {telemetry?.accuracy_m && (
                   <div className="text-[10px] text-slate-400">
-                    Precision radius: &plusmn;{telemetry.accuracy_m} meters
+                    Precision radius: &plusmn;{telemetry.accuracy_m} m
+                    {events.length > 0 ? ` • ${events[events.length - 1].title}` : ''}
                   </div>
                 )}
               </div>

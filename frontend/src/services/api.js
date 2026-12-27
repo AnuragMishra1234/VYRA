@@ -466,6 +466,18 @@ export async function fetchTryLiveStatus(sessionId) {
   }
 }
 
+export async function fetchTryLiveHistory(sessionId) {
+  try {
+    const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}/history`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`Fetch TryLive history failed: ${res.statusText}`);
+    return await res.json();
+  } catch (err) {
+    return null;
+  }
+}
+
 export async function sendTryLiveControl(sessionId, action) {
   try {
     const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}/control`, {

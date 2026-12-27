@@ -489,8 +489,14 @@ class TryLiveService:
             is_finite = math.isfinite(lat) and math.isfinite(lon)
             if is_finite and -90.0 <= lat <= 90.0 and -180.0 <= lon <= 180.0 and not (lat == 0.0 and lon == 0.0):
                 sensor_ts = payload.gps.timestamp_ms
+                coord_changed = (
+                    session.last_gps_coord is None
+                    or lat != session.last_gps_coord.get("lat")
+                    or lon != session.last_gps_coord.get("lon")
+                )
                 is_fresh_fix = (
-                    sensor_ts is None
+                    coord_changed
+                    or sensor_ts is None
                     or session.last_gps_sensor_ts_ms is None
                     or sensor_ts != session.last_gps_sensor_ts_ms
                 )
@@ -636,8 +642,16 @@ class TryLiveService:
                 description="Operator triggered 10s GPS masking to verify VYRA DR fallback.",
             )
 
-        # Forward start/pause/stop commands to connected phone WebSocket if present
-        if action in ("start", "pause", "stop") and session.phone_ws:
+        elif action == "refresh_location":
+            session.record_event(
+                category="GPS_FIX",
+                level="info",
+                title="Location Refresh Requested",
+                description="Desktop operator requested an immediate fresh GPS fix from the paired phone.",
+            )
+
+        # Forward start/pause/stop/refresh_location commands to connected phone WebSocket if present
+        if action in ("start", "pause", "stop", "refresh_location") and session.phone_ws:
             try:
                 await session.phone_ws.send_text(json.dumps({"type": "control", "action": action}))
             except Exception as ex:

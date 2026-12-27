@@ -57,6 +57,9 @@ export default function TryLiveMobile() {
   const isStreamingRef = useRef(false);
   const motionProbeTimerRef = useRef(null);
   const motionReceivedRef = useRef(false);
+  const gpsGrantedRef = useRef(false);
+  const lastGpsFixTimeRef = useRef(0);
+  const gpsPollInFlightRef = useRef(false);
 
   // Sync refs for event listeners
   useEffect(() => {
@@ -112,6 +115,8 @@ export default function TryLiveMobile() {
           setIsStreaming(false);
           stopGpsTracking();
           stopMotionSensors();
+        } else if (data.action === 'refresh_location') {
+          refreshCurrentGpsPosition();
         }
       },
       () => setWsConnected(true),
@@ -322,6 +327,63 @@ export default function TryLiveMobile() {
     });
   };
 
+  const handlePositionUpdate = (pos) => {
+    if (!gpsGrantedRef.current) {
+      gpsGrantedRef.current = true;
+      sendPermissionStatus('location', 'granted');
+    }
+    setGpsStatus('GRANTED');
+    setErrorMessage(null);
+    lastGpsFixTimeRef.current = Date.now();
+    const c = {
+      latitude: pos.coords.latitude,
+      longitude: pos.coords.longitude,
+      accuracy: isNum(pos.coords.accuracy) ? parseFloat(pos.coords.accuracy.toFixed(1)) : 5.0,
+      altitude: isNum(pos.coords.altitude) ? parseFloat(pos.coords.altitude.toFixed(1)) : null,
+      speed: isNum(pos.coords.speed) ? parseFloat(pos.coords.speed.toFixed(2)) : null,
+      heading: isNum(pos.coords.heading) ? parseFloat(pos.coords.heading.toFixed(1)) : null,
+      timestamp: pos.timestamp || Date.now(),
+    };
+    latestCoordsRef.current = c;
+    setCoords(c);
+    transmitPayload(c, latestMotionRef.current);
+  };
+
+  const handlePositionError = (err) => {
+    console.warn('Geolocation watch error:', err.code, err.message);
+    if (err.code === 1) {
+      setGpsStatus('DENIED');
+      setErrorMessage('Location permission denied. Please allow location access in your browser settings.');
+      sendPermissionStatus('location', 'denied');
+    } else if (err.code === 2) {
+      setGpsStatus('UNAVAILABLE');
+      setErrorMessage('Position unavailable. Check that GPS / Location Services are turned on.');
+    } else if (err.code === 3) {
+      // Timeout - normal in indoor/weak areas
+      setGpsStatus('ACQUIRING');
+    }
+  };
+
+  const refreshCurrentGpsPosition = () => {
+    if (!('geolocation' in navigator) || gpsPollInFlightRef.current) return;
+    gpsPollInFlightRef.current = true;
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        gpsPollInFlightRef.current = false;
+        handlePositionUpdate(pos);
+      },
+      (err) => {
+        gpsPollInFlightRef.current = false;
+        if (err.code === 1) handlePositionError(err);
+      },
+      {
+        enableHighAccuracy: true,
+        maximumAge: 0,
+        timeout: 8000,
+      }
+    );
+  };
+
   // Geolocation Watcher
   const startGpsTracking = () => {
     if (!('geolocation' in navigator)) {
@@ -333,6 +395,8 @@ export default function TryLiveMobile() {
 
     setGpsStatus('ACQUIRING');
     setErrorMessage(null);
+    gpsGrantedRef.current = false;
+    lastGpsFixTimeRef.current = 0;
 
     const options = {
       enableHighAccuracy: true,
@@ -341,43 +405,13 @@ export default function TryLiveMobile() {
     };
 
     const id = navigator.geolocation.watchPosition(
-      (pos) => {
-        if (gpsStatus !== 'GRANTED') {
-          sendPermissionStatus('location', 'granted');
-        }
-        setGpsStatus('GRANTED');
-        setErrorMessage(null);
-        const c = {
-          latitude: pos.coords.latitude,
-          longitude: pos.coords.longitude,
-          accuracy: isNum(pos.coords.accuracy) ? parseFloat(pos.coords.accuracy.toFixed(1)) : 5.0,
-          altitude: isNum(pos.coords.altitude) ? parseFloat(pos.coords.altitude.toFixed(1)) : null,
-          speed: isNum(pos.coords.speed) ? parseFloat(pos.coords.speed.toFixed(2)) : null,
-          heading: isNum(pos.coords.heading) ? parseFloat(pos.coords.heading.toFixed(1)) : null,
-          timestamp: pos.timestamp || Date.now(),
-        };
-        latestCoordsRef.current = c;
-        setCoords(c);
-        transmitPayload(c, latestMotionRef.current);
-      },
-      (err) => {
-        console.warn('Geolocation watch error:', err.code, err.message);
-        if (err.code === 1) {
-          setGpsStatus('DENIED');
-          setErrorMessage('Location permission denied. Please allow location access in your browser settings.');
-          sendPermissionStatus('location', 'denied');
-        } else if (err.code === 2) {
-          setGpsStatus('UNAVAILABLE');
-          setErrorMessage('Position unavailable. Check that GPS / Location Services are turned on.');
-        } else if (err.code === 3) {
-          // Timeout - normal in indoor/weak areas
-          setGpsStatus('ACQUIRING');
-        }
-      },
+      handlePositionUpdate,
+      handlePositionError,
       options
     );
 
     watchIdRef.current = id;
+    refreshCurrentGpsPosition();
   };
 
   const stopGpsTracking = () => {
@@ -385,19 +419,29 @@ export default function TryLiveMobile() {
       navigator.geolocation.clearWatch(watchIdRef.current);
       watchIdRef.current = null;
     }
+    gpsGrantedRef.current = false;
   };
 
-  // Periodic motion-only transmission ticker (sends gps: null so backend detects real GPS staleness/outage)
+  // Periodic motion-only transmission ticker + active GPS freshness nudge when changing places
   useEffect(() => {
     if (!isStreaming) return;
 
-    const timer = setInterval(() => {
+    const motionTimer = setInterval(() => {
       if (latestMotionRef.current.ax !== null || latestMotionRef.current.alpha !== null) {
         transmitPayload(null, latestMotionRef.current);
       }
     }, 200); // 5 Hz motion broadcast
 
-    return () => clearInterval(timer);
+    const gpsRefreshTimer = setInterval(() => {
+      if (isStreamingRef.current && Date.now() - lastGpsFixTimeRef.current > 3500) {
+        refreshCurrentGpsPosition();
+      }
+    }, 3500);
+
+    return () => {
+      clearInterval(motionTimer);
+      clearInterval(gpsRefreshTimer);
+    };
   }, [isStreaming, sessionId]);
 
   // Controls
