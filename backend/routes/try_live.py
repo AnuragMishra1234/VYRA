@@ -27,7 +27,7 @@ class ControlRequest(BaseModel):
 
 @router.get("/sessions", response_model=List[SessionHistorySummary])
 async def list_tracking_sessions():
-    """Return the up to 7 most recent active TRY-LIVE sessions on the backend."""
+    """Return the up to 5 most recent active TRY-LIVE sessions on the backend."""
     return try_live_service.list_sessions()
 
 
@@ -48,6 +48,15 @@ async def get_session_status(session_id: str):
     if not session:
         raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
     return session.to_status_response()
+
+
+@router.delete("/session/{session_id}")
+async def delete_tracking_session(session_id: str):
+    """Delete an existing TRY-LIVE session from memory."""
+    deleted = await try_live_service.delete_session(session_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Session {session_id} not found")
+    return {"deleted": True, "session_id": session_id}
 
 
 @router.post("/session/{session_id}/telemetry", response_model=SessionStatusResponse)

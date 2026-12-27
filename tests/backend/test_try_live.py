@@ -276,10 +276,10 @@ def test_refresh_location_control_and_coordinate_move():
         assert res_move.json()["latest_telemetry"]["coord"]["lon"] == 77.2090
 
 
-def test_session_history_capped_at_7_and_older_flushed():
-    """Verify backend session history retains at most 7 sessions and flushes older ones."""
+def test_session_history_capped_at_5_and_deletable():
+    """Verify backend session history retains at most 5 sessions, flushes older ones, and supports DELETE."""
     created_ids = []
-    for _ in range(9):
+    for _ in range(7):
         res = client.post("/api/try-live/session")
         assert res.status_code == 200
         created_ids.append(res.json()["session_id"])
@@ -287,9 +287,16 @@ def test_session_history_capped_at_7_and_older_flushed():
     list_res = client.get("/api/try-live/sessions")
     assert list_res.status_code == 200
     listed = list_res.json()
-    assert len(listed) <= 7
+    assert len(listed) <= 5
     listed_ids = {item["session_id"] for item in listed}
     assert created_ids[-1] in listed_ids
     # Oldest session(s) must have been flushed cleanly
     assert created_ids[0] not in listed_ids
     assert client.get(f"/api/try-live/session/{created_ids[0]}").status_code == 404
+
+    # Delete a retained session explicitly
+    target_delete = created_ids[-2]
+    del_res = client.delete(f"/api/try-live/session/{target_delete}")
+    assert del_res.status_code == 200
+    assert del_res.json()["deleted"] is True
+    assert client.get(f"/api/try-live/session/{target_delete}").status_code == 404

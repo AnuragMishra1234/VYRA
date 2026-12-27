@@ -478,6 +478,18 @@ export async function fetchTryLiveStatus(sessionId) {
   }
 }
 
+export async function deleteTryLiveSession(sessionId) {
+  try {
+    const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}`, {
+      method: 'DELETE',
+      signal: AbortSignal.timeout(5000),
+    });
+    return { ok: res.ok, status: res.status };
+  } catch (err) {
+    return { ok: false, status: 0 };
+  }
+}
+
 export async function fetchTryLiveHistory(sessionId) {
   try {
     const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}/history`, {

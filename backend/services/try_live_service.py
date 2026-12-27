@@ -279,14 +279,14 @@ class TryLiveSession:
 class TryLiveService:
     """Singleton service orchestrating TRY-LIVE sessions and real-time sensor streams."""
 
-    MAX_SESSION_HISTORY = 7
+    MAX_SESSION_HISTORY = 5
 
     def __init__(self):
         self.sessions: Dict[str, TryLiveSession] = {}
         self._background_task: Optional[asyncio.Task] = None
 
     def _flush_excess_sessions(self, keep_session_id: Optional[str] = None):
-        """Retain at most MAX_SESSION_HISTORY (7) recent sessions, flushing older entries."""
+        """Retain at most MAX_SESSION_HISTORY (5) recent sessions, flushing older entries."""
         if len(self.sessions) <= self.MAX_SESSION_HISTORY:
             return
         candidates = sorted(
@@ -437,6 +437,20 @@ class TryLiveService:
     def get_session(self, session_id: str) -> Optional[TryLiveSession]:
         """Fetch session by ID."""
         return self.sessions.get(session_id)
+
+    async def delete_session(self, session_id: str) -> bool:
+        """Delete a session and close any active WebSocket connections cleanly."""
+        session = self.sessions.pop(session_id, None)
+        if not session:
+            return False
+        for ws in (session.phone_ws, session.laptop_ws):
+            if ws is not None:
+                try:
+                    await ws.close(code=1000, reason="Session deleted")
+                except Exception:
+                    pass
+        logger.info("Deleted TRY-LIVE session %s", session_id)
+        return True
 
     async def register_ws(self, session_id: str, role: str, websocket: WebSocket) -> TryLiveSession:
         """Register a WebSocket client (phone or laptop) for a session."""

@@ -29,12 +29,14 @@ import {
   Sliders,
   Sparkles,
   RefreshCw,
+  Trash2,
 } from 'lucide-react';
 import {
   createTryLiveSession,
   fetchTryLiveSessions,
   fetchTryLiveStatus,
   fetchTryLiveHistory,
+  deleteTryLiveSession,
   sendTryLiveControl,
   createTryLiveWebSocket,
 } from '../../services/api';
@@ -105,7 +107,7 @@ export default function TryLiveDashboard({
   const SESSION_STORAGE_KEY = 'vyra_try_live_session_id';
   const LOCAL_IPS_STORAGE_KEY = 'vyra_try_live_local_ips';
   const SESSION_HISTORY_KEY = 'vyra_try_live_session_history';
-  const MAX_SESSION_HISTORY = 7;
+  const MAX_SESSION_HISTORY = 5;
 
   const readStoredHistory = () => {
     try {
@@ -189,6 +191,29 @@ export default function TryLiveDashboard({
     const onlyWorking = sessionHistory.filter((s) => s.working).slice(0, MAX_SESSION_HISTORY);
     persistSessionHistory(onlyWorking);
     setHistoryMessage(null);
+  };
+
+  const handleDeleteSession = async (targetSid) => {
+    if (!targetSid) return;
+    setHistoryMessage(null);
+    await deleteTryLiveSession(targetSid);
+
+    const remaining = sessionHistory.filter((s) => s.session_id !== targetSid);
+    persistSessionHistory(remaining);
+
+    if (targetSid === sessionId) {
+      try {
+        window.localStorage.removeItem(SESSION_STORAGE_KEY);
+      } catch {
+        // ignore storage errors
+      }
+      const nextWorking = remaining.find((s) => s.working !== false);
+      if (nextWorking) {
+        await handleSwitchSession(nextWorking.session_id);
+      } else {
+        await handleNewSession();
+      }
+    }
   };
 
   const getHostSelectionContext = () => {
@@ -1015,7 +1040,7 @@ export default function TryLiveDashboard({
               </div>
             </div>
 
-            {/* Session History (Up to 7 recent sessions, older entries flushed automatically) */}
+            {/* Session History (Up to 5 recent sessions, older entries flushed automatically) */}
             {sessionHistory.length > 0 && (
               <div className="mt-4 pt-3.5 border-t border-slate-800/80 space-y-2 font-mono">
                 <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-slate-400">
@@ -1076,22 +1101,33 @@ export default function TryLiveDashboard({
                           </span>
                         </div>
 
-                        {isCurrent ? (
-                          <span className="text-[10px] font-bold text-cyan-300 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/60 shrink-0">
-                            ACTIVE
-                          </span>
-                        ) : isWorking ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {isCurrent ? (
+                            <span className="text-[10px] font-bold text-cyan-300 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/60">
+                              ACTIVE
+                            </span>
+                          ) : isWorking ? (
+                            <button
+                              onClick={() => handleSwitchSession(item.session_id)}
+                              className="text-[10px] font-bold text-emerald-300 hover:text-white px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-800/70 border border-emerald-700/60 transition"
+                            >
+                              Continue
+                            </button>
+                          ) : (
+                            <span className="text-[10px] text-slate-500 px-1.5">
+                              Offline
+                            </span>
+                          )}
+
                           <button
-                            onClick={() => handleSwitchSession(item.session_id)}
-                            className="text-[10px] font-bold text-emerald-300 hover:text-white px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-800/70 border border-emerald-700/60 transition shrink-0"
+                            onClick={() => handleDeleteSession(item.session_id)}
+                            className="p-1 rounded text-slate-400 hover:text-rose-300 hover:bg-rose-950/60 border border-transparent hover:border-rose-800/60 transition"
+                            title={`Delete session ${item.session_id}`}
+                            aria-label={`Delete session ${item.session_id}`}
                           >
-                            Continue
+                            <Trash2 className="w-3.5 h-3.5" />
                           </button>
-                        ) : (
-                          <span className="text-[10px] text-slate-500 px-1.5 shrink-0">
-                            Offline
-                          </span>
-                        )}
+                        </div>
                       </div>
                     );
                   })}
