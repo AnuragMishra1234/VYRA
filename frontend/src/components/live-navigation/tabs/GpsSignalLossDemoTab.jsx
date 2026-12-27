@@ -30,6 +30,7 @@ export default function GpsSignalLossDemoTab({
 }) {
   const [isPlaying, setIsPlaying] = useState(false);
   const [currentIndex, setCurrentIndex] = useState(1500); // Curvature drive segment
+  const [demoEndEpoch, setDemoEndEpoch] = useState(1700);
   const [currentTel, setCurrentTel] = useState(globalTelemetry);
   const [history, setHistory] = useState([]);
   const [useTechnicalTerms, setUseTechnicalTerms] = useState(false);
@@ -47,6 +48,26 @@ export default function GpsSignalLossDemoTab({
   const [hasSwitched, setHasSwitched] = useState(false);
   const [switchReason, setSwitchReason] = useState('');
   const sliceCacheRef = useRef({ key: '', epochs: new Map() });
+  const currentIndexRef = useRef(1500);
+  const demoEndEpochRef = useRef(1700);
+  const useTechnicalTermsRef = useRef(false);
+  const hasSwitchedRef = useRef(false);
+
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  useEffect(() => {
+    demoEndEpochRef.current = demoEndEpoch;
+  }, [demoEndEpoch]);
+
+  useEffect(() => {
+    useTechnicalTermsRef.current = useTechnicalTerms;
+  }, [useTechnicalTerms]);
+
+  useEffect(() => {
+    hasSwitchedRef.current = hasSwitched;
+  }, [hasSwitched]);
 
   // Preload initial 30 epochs on mount so vehicle and road trajectory are instantly visible
   useEffect(() => {
@@ -66,28 +87,37 @@ export default function GpsSignalLossDemoTab({
     };
   }, []);
 
-  // Ticker for smooth playback
+  // Ticker for smooth playback (updates index + outage countdown without nested setState updaters)
   useEffect(() => {
     if (!isPlaying) return;
 
     const timer = setInterval(() => {
-      setCurrentIndex((prev) => {
-        const next = prev + 1;
-        if (next >= 1700) {
-          // Finish demo run after 200 epochs (20s)
-          setIsPlaying(false);
-          setDemoCompleted(true);
-          return prev;
+      const next = currentIndexRef.current + 1;
+      if (next >= demoEndEpochRef.current) {
+        setIsPlaying(false);
+        setDemoCompleted(true);
+        if (isGpsLost) {
+          setIsGpsLost(false);
+          setOutageRemaining(0);
+          setGpsLostStartEpoch(null);
+          setGpsLostDuration(0);
         }
+        return;
+      }
 
-        if (isGpsLost && gpsLostStartEpoch !== null) {
-          const elapsed = (next - gpsLostStartEpoch) * 0.1;
-          const rem = Math.max(0, gpsLostDuration - elapsed);
-          setOutageRemaining(rem);
+      currentIndexRef.current = next;
+      setCurrentIndex(next);
+
+      if (isGpsLost && gpsLostStartEpoch !== null) {
+        const elapsed = (next - gpsLostStartEpoch) * 0.1;
+        const rem = Math.max(0, gpsLostDuration - elapsed);
+        setOutageRemaining(rem);
+        if (rem <= 0) {
+          setIsGpsLost(false);
+          setGpsLostStartEpoch(null);
+          setGpsLostDuration(0);
         }
-
-        return next;
-      });
+      }
     }, 100); // 10 Hz
 
     return () => clearInterval(timer);
@@ -107,18 +137,20 @@ export default function GpsSignalLossDemoTab({
         return [...h.slice(-120), tel];
       });
 
+      const tech = useTechnicalTermsRef.current;
       const currentMethodLabel =
         tel.selected_mode === 'DR'
-          ? useTechnicalTerms ? 'Dead Reckoning' : 'Movement-Based Navigation'
+          ? tech ? 'Dead Reckoning' : 'Movement-Based Navigation'
           : tel.selected_mode === 'GNSS'
-          ? useTechnicalTerms ? 'GNSS Direct' : 'GPS Direct'
-          : useTechnicalTerms ? 'EKF Hybrid Fusion' : 'Combined Navigation';
+          ? tech ? 'GNSS Direct' : 'GPS Direct'
+          : tech ? 'EKF Hybrid Fusion' : 'Combined Navigation';
 
       setMethodsUsed((prev) =>
         prev.includes(currentMethodLabel) ? prev : [...prev, currentMethodLabel]
       );
 
-      if (isGpsLost && tel.selected_mode === 'DR' && !hasSwitched) {
+      if (gpsLostStartEpoch !== null && tel.selected_mode === 'DR' && !hasSwitchedRef.current) {
+        hasSwitchedRef.current = true;
         setHasSwitched(true);
         setSwitchReason(
           'GPS observations unavailable. VYRA selected Movement-Based Navigation to continue tracking vehicle.'
@@ -155,27 +187,76 @@ export default function GpsSignalLossDemoTab({
     return () => {
       isMounted = false;
     };
-  }, [currentIndex, gpsLostStartEpoch, gpsLostDuration, isGpsLost, useTechnicalTerms, hasSwitched]);
+  }, [currentIndex, gpsLostStartEpoch, gpsLostDuration]);
 
   // Controls
-  const handleStartDemo = () => {
-    setIsPlaying(true);
+  const handleStartDemo = async () => {
+    if (demoCompleted || currentIndexRef.current >= demoEndEpochRef.current - 1) {
+      currentIndexRef.current = 1500;
+      demoEndEpochRef.current = 1700;
+      hasSwitchedRef.current = false;
+      sliceCacheRef.current = { key: '', epochs: new Map() };
+      setCurrentIndex(1500);
+      setDemoEndEpoch(1700);
+      setIsGpsLost(false);
+      setGpsLostStartEpoch(null);
+      setGpsLostCoord(null);
+      setGpsLostDuration(0);
+      setOutageRemaining(0);
+      setHasSwitched(false);
+      setSwitchReason('');
+      setMethodsUsed(['Combined Navigation']);
+      try {
+        const slice = await fetchSimulationSlice(1470, 31);
+        if (slice?.epochs && slice.epochs.length > 0) {
+          setHistory(slice.epochs);
+          setCurrentTel(slice.epochs[slice.epochs.length - 1]);
+        }
+      } catch {
+        // ignore preload fallback error
+      }
+    }
     setDemoCompleted(false);
+    setIsPlaying(true);
   };
 
   const handlePause = () => {
     setIsPlaying(false);
   };
 
-  const handleSimulateGpsLoss = () => {
+  const handleSimulateGpsLoss = async () => {
+    const needsRestart = demoCompleted || currentIndexRef.current >= 1660;
+    const startEpoch = needsRestart ? 1500 : currentIndexRef.current;
+    const nextEndEpoch = Math.max(1700, startEpoch + 130);
+
+    if (needsRestart) {
+      currentIndexRef.current = 1500;
+      setCurrentIndex(1500);
+      try {
+        const slice = await fetchSimulationSlice(1470, 31);
+        if (slice?.epochs && slice.epochs.length > 0) {
+          setHistory(slice.epochs);
+          setCurrentTel(slice.epochs[slice.epochs.length - 1]);
+        }
+      } catch {
+        // ignore preload fallback error
+      }
+    }
+
+    demoEndEpochRef.current = nextEndEpoch;
+    hasSwitchedRef.current = false;
+    sliceCacheRef.current = { key: '', epochs: new Map() };
+    setDemoEndEpoch(nextEndEpoch);
+    setHasSwitched(false);
+    setSwitchReason('');
     setIsGpsLost(true);
     setGpsLostDuration(10.0);
-    setGpsLostStartEpoch(currentIndex);
+    setGpsLostStartEpoch(startEpoch);
     setOutageRemaining(10.0);
     const coord = currentTel?.vyra_coord || currentTel?.gt_coord || { lat: 52.3708, lon: -1.2543 };
     setGpsLostCoord(coord);
-    setIsPlaying(true);
     setDemoCompleted(false);
+    setIsPlaying(true);
 
     if (onRecordHistory) {
       onRecordHistory({
@@ -189,7 +270,12 @@ export default function GpsSignalLossDemoTab({
 
   const handleResetDemo = async () => {
     setIsPlaying(false);
+    currentIndexRef.current = 1500;
+    demoEndEpochRef.current = 1700;
+    hasSwitchedRef.current = false;
+    sliceCacheRef.current = { key: '', epochs: new Map() };
     setCurrentIndex(1500);
+    setDemoEndEpoch(1700);
     setIsGpsLost(false);
     setGpsLostStartEpoch(null);
     setGpsLostCoord(null);
@@ -197,6 +283,7 @@ export default function GpsSignalLossDemoTab({
     setOutageRemaining(0);
     setDemoCompleted(false);
     setHasSwitched(false);
+    setSwitchReason('');
     setMethodsUsed(['Combined Navigation']);
     try {
       const slice = await fetchSimulationSlice(1470, 31);

@@ -47,34 +47,38 @@ export default function LiveSimulatorTab({
   const [outageRemaining, setOutageRemaining] = useState(0);
 
   const prevModeRef = useRef('HYBRID');
+  const currentIndexRef = useRef(1500);
   const sliceCacheRef = useRef({ key: '', epochs: new Map() });
 
-  // Simulation step timer
+  useEffect(() => {
+    currentIndexRef.current = currentIndex;
+  }, [currentIndex]);
+
+  // Simulation step timer (avoids nested setState calls inside another setState updater)
   useEffect(() => {
     if (!isPlaying) return;
 
     const intervalMs = Math.max(30, Math.round(100 / simSpeed));
-    const timer = setInterval(async () => {
-      setCurrentIndex((prevIdx) => {
-        const nextIdx = prevIdx + 1;
-        if (nextIdx >= 24621) {
-          setIsPlaying(false);
-          return prevIdx;
-        }
+    const timer = setInterval(() => {
+      const nextIdx = currentIndexRef.current + 1;
+      if (nextIdx >= 24621) {
+        setIsPlaying(false);
+        return;
+      }
 
-        // Outage countdown
-        if (outageStartEpoch !== null && injectedOutageDuration > 0) {
-          const elapsedSec = (nextIdx - outageStartEpoch) * 0.1;
-          const rem = Math.max(0, injectedOutageDuration - elapsedSec);
-          setOutageRemaining(rem);
-          if (rem <= 0) {
-            setOutageStartEpoch(null);
-            setInjectedOutageDuration(0);
-          }
-        }
+      currentIndexRef.current = nextIdx;
+      setCurrentIndex(nextIdx);
 
-        return nextIdx;
-      });
+      // Outage countdown
+      if (outageStartEpoch !== null && injectedOutageDuration > 0) {
+        const elapsedSec = (nextIdx - outageStartEpoch) * 0.1;
+        const rem = Math.max(0, injectedOutageDuration - elapsedSec);
+        setOutageRemaining(rem);
+        if (rem <= 0) {
+          setOutageStartEpoch(null);
+          setInjectedOutageDuration(0);
+        }
+      }
     }, intervalMs);
 
     return () => clearInterval(timer);
@@ -156,6 +160,9 @@ export default function LiveSimulatorTab({
 
   const handleReset = () => {
     setIsPlaying(false);
+    currentIndexRef.current = 1500;
+    prevModeRef.current = 'HYBRID';
+    sliceCacheRef.current = { key: '', epochs: new Map() };
     setCurrentIndex(1500);
     setInjectedOutageDuration(0);
     setOutageStartEpoch(null);
@@ -181,7 +188,13 @@ export default function LiveSimulatorTab({
           <div className="flex items-center gap-2">
             {!isPlaying ? (
               <button
-                onClick={() => setIsPlaying(true)}
+                onClick={() => {
+                  if (currentIndexRef.current >= 24620) {
+                    currentIndexRef.current = 0;
+                    setCurrentIndex(0);
+                  }
+                  setIsPlaying(true);
+                }}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-blue-600 hover:bg-blue-500 text-white font-mono font-bold text-xs shadow-lg shadow-blue-600/30 transition transform hover:-translate-y-0.5"
               >
                 <Play className="w-4 h-4 fill-white" />

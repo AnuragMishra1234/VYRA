@@ -37,6 +37,17 @@ export default function App() {
   const [apiError, setApiError] = useState(null);
 
   const wsRef = useRef(null);
+  const desiredStatusRef = useRef(null);
+  const desiredStatusTimerRef = useRef(null);
+
+  const setPendingDesiredStatus = (nextStatus) => {
+    desiredStatusRef.current = nextStatus;
+    if (desiredStatusTimerRef.current) clearTimeout(desiredStatusTimerRef.current);
+    desiredStatusTimerRef.current = setTimeout(() => {
+      desiredStatusRef.current = null;
+      desiredStatusTimerRef.current = null;
+    }, 2500);
+  };
 
   // Sync hash with view state in both directions
   useEffect(() => {
@@ -96,7 +107,21 @@ export default function App() {
     // 3. Connect WebSocket for 10 Hz Telemetry Stream
     const ws = createPlaybackWebSocket(
       (data) => {
-        if (data.status) setStatus(data.status);
+        if (data.status) {
+          const pending = desiredStatusRef.current;
+          if (pending && data.status !== pending) {
+            // Ignore stale in-flight WS frames arriving right after user clicked Play/Pause/Reset
+            return;
+          }
+          if (pending && data.status === pending) {
+            desiredStatusRef.current = null;
+            if (desiredStatusTimerRef.current) {
+              clearTimeout(desiredStatusTimerRef.current);
+              desiredStatusTimerRef.current = null;
+            }
+          }
+          setStatus(data.status);
+        }
         if (data.current_index !== undefined) setCurrentIndex(data.current_index);
         if (data.total_epochs !== undefined) setTotalEpochs(data.total_epochs);
         if (data.speed_multiplier !== undefined) setSpeedMultiplier(data.speed_multiplier);
@@ -120,6 +145,7 @@ export default function App() {
     wsRef.current = ws;
 
     return () => {
+      if (desiredStatusTimerRef.current) clearTimeout(desiredStatusTimerRef.current);
       if (wsRef.current) wsRef.current.close();
     };
   }, []);
@@ -146,13 +172,24 @@ export default function App() {
     return () => clearInterval(timer);
   }, [isConnected, status, speedMultiplier, totalEpochs]);
 
-  // Control Handlers
+  // Control Handlers (send over WebSocket immediately + REST fallback to prevent pause/play race)
+  const dispatchPlaybackAction = async (action, targetIndex = null, speed = null) => {
+    if (wsRef.current?.isOpen()) {
+      const wsPayload = { action };
+      if (targetIndex !== null) wsPayload.target_index = targetIndex;
+      if (speed !== null) wsPayload.speed_multiplier = speed;
+      wsRef.current.send(wsPayload);
+    }
+    return sendPlaybackControl(action, targetIndex, speed);
+  };
+
   const handlePlay = async () => {
+    setPendingDesiredStatus('playing');
     setStatus('playing');
     if (isConnected) {
       try {
-        const res = await sendPlaybackControl('play');
-        if (res?.status) setStatus(res.status);
+        const res = await dispatchPlaybackAction('play');
+        if (res?.status && !res.is_fallback) setStatus(res.status);
       } catch (err) {
         console.warn(err);
       }
@@ -160,11 +197,12 @@ export default function App() {
   };
 
   const handlePause = async () => {
+    setPendingDesiredStatus('paused');
     setStatus('paused');
     if (isConnected) {
       try {
-        const res = await sendPlaybackControl('pause');
-        if (res?.status) setStatus(res.status);
+        const res = await dispatchPlaybackAction('pause');
+        if (res?.status && !res.is_fallback) setStatus(res.status);
       } catch (err) {
         console.warn(err);
       }
@@ -172,6 +210,8 @@ export default function App() {
   };
 
   const handleStepForward = async () => {
+    setPendingDesiredStatus('paused');
+    setStatus('paused');
     if (!isConnected) {
       const next = Math.min(totalEpochs - 1, currentIndex + 1);
       setCurrentIndex(next);
@@ -181,7 +221,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await sendPlaybackControl('step');
+      const res = await dispatchPlaybackAction('step');
       if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
       if (res?.telemetry) {
         setTelemetry(res.telemetry);
@@ -193,6 +233,8 @@ export default function App() {
   };
 
   const handleStepBack = async () => {
+    setPendingDesiredStatus('paused');
+    setStatus('paused');
     if (!isConnected) {
       const prevIdx = Math.max(0, currentIndex - 1);
       setCurrentIndex(prevIdx);
@@ -202,7 +244,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await sendPlaybackControl('step_back');
+      const res = await dispatchPlaybackAction('step_back');
       if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
       if (res?.telemetry) {
         setTelemetry(res.telemetry);
@@ -214,6 +256,7 @@ export default function App() {
   };
 
   const handleReset = async () => {
+    setPendingDesiredStatus('paused');
     setStatus('paused');
     setCurrentIndex(0);
     if (!isConnected) {
@@ -223,7 +266,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await sendPlaybackControl('reset');
+      const res = await dispatchPlaybackAction('reset');
       if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
       if (res?.telemetry) {
         setTelemetry(res.telemetry);
@@ -243,7 +286,7 @@ export default function App() {
       return;
     }
     try {
-      const res = await sendPlaybackControl('seek', idx);
+      const res = await dispatchPlaybackAction('seek', idx);
       if (res?.current_index !== undefined) setCurrentIndex(res.current_index);
       if (res?.telemetry) {
         setTelemetry(res.telemetry);
@@ -258,7 +301,7 @@ export default function App() {
     setSpeedMultiplier(speed);
     if (isConnected) {
       try {
-        await sendPlaybackControl(status === 'playing' ? 'play' : 'pause', null, speed);
+        await dispatchPlaybackAction(status === 'playing' ? 'play' : 'pause', null, speed);
       } catch (err) {
         console.warn(err);
       }

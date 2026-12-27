@@ -300,3 +300,15 @@ def test_session_history_capped_at_5_and_deletable():
     assert del_res.status_code == 200
     assert del_res.json()["deleted"] is True
     assert client.get(f"/api/try-live/session/{target_delete}").status_code == 404
+
+
+def test_http_rest_phone_pairing_connect_action():
+    """Verify HTTP REST connect control transitions session to CONNECTED / phone_connected=True."""
+    create_res = client.post("/api/try-live/session")
+    sid = create_res.json()["session_id"]
+
+    conn_res = client.post(f"/api/try-live/session/{sid}/control", json={"action": "connect"})
+    assert conn_res.status_code == 200
+    data = conn_res.json()
+    assert data["phone_connected"] is True
+    assert data["status"] == "CONNECTED"

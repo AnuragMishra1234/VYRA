@@ -660,7 +660,20 @@ class TryLiveService:
             self._flush_excess_sessions(keep_session_id=session_id)
             self.start_background_watcher()
 
-        if action == "start":
+        if action in ("connect", "pair"):
+            was_connected = session.phone_connected
+            session.phone_connected = True
+            if session.status in ("WAITING_FOR_PHONE", "DISCONNECTED", "STOPPED"):
+                session.status = "CONNECTED"
+            if not was_connected:
+                session.record_event(
+                    category="CONNECTION",
+                    level="success",
+                    title="Phone Connected",
+                    description="Smartphone paired with tracking session via HTTP fallback.",
+                )
+        elif action == "start":
+            session.phone_connected = True
             session.status = "STREAMING"
             session.record_event(
                 category="CONNECTION",

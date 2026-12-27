@@ -78,7 +78,7 @@ export async function sendPlaybackControl(action, targetIndex = null, speedMulti
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(3000),
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) throw new Error(`Control command failed: ${res.statusText}`);
     return await res.json();
@@ -188,8 +188,11 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
     send: (payload) => {
       if (socket && socket.readyState === WebSocket.OPEN) {
         socket.send(JSON.stringify(payload));
+        return true;
       }
+      return false;
     },
+    isOpen: () => Boolean(socket && socket.readyState === WebSocket.OPEN),
     close: () => {
       isClosedIntentionally = true;
       if (retryTimer) clearTimeout(retryTimer);
@@ -542,11 +545,16 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
   const maxRetryDelay = 15000;
   let retryTimer = null;
   let pingTimer = null;
+  let pongWatchTimer = null;
 
   function clearHeartbeat() {
     if (pingTimer) {
       clearInterval(pingTimer);
       pingTimer = null;
+    }
+    if (pongWatchTimer) {
+      clearTimeout(pongWatchTimer);
+      pongWatchTimer = null;
     }
   }
 
@@ -562,6 +570,16 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
           if (socket && socket.readyState === WebSocket.OPEN) {
             try {
               socket.send(JSON.stringify({ type: 'ping', t: Date.now() }));
+              if (pongWatchTimer) clearTimeout(pongWatchTimer);
+              pongWatchTimer = setTimeout(() => {
+                if (socket && socket.readyState === WebSocket.OPEN) {
+                  try {
+                    socket.close();
+                  } catch {
+                    // ignore close errors on half-open sockets
+                  }
+                }
+              }, 10000);
             } catch {
               // ignore ping send errors
             }
@@ -572,6 +590,10 @@ export function createTryLiveWebSocket(sessionId, role, onMessage, onOpen, onClo
 
       socket.onmessage = (event) => {
         try {
+          if (pongWatchTimer) {
+            clearTimeout(pongWatchTimer);
+            pongWatchTimer = null;
+          }
           const data = JSON.parse(event.data);
           if (data?.type === 'pong') return;
           if (onMessage) onMessage(data);

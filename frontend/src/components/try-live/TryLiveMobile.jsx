@@ -124,9 +124,16 @@ export default function TryLiveMobile() {
     }
   }, []);
 
-  // Initialize WebSocket Relay
+  // Initialize WebSocket Relay (with HTTP REST pairing fallback if WS is slow or blocked)
   useEffect(() => {
     if (!sessionId) return;
+
+    let restPaired = false;
+    const notifyConnectedViaRest = () => {
+      if (restPaired) return;
+      restPaired = true;
+      sendTryLiveControl(sessionId, 'connect');
+    };
 
     const ws = createTryLiveWebSocket(
       sessionId,
@@ -142,14 +149,27 @@ export default function TryLiveMobile() {
           refreshCurrentGpsPosition();
         }
       },
-      () => setWsConnected(true),
+      () => {
+        restPaired = true;
+        setWsConnected(true);
+      },
       () => setWsConnected(false),
-      () => setWsConnected(false)
+      () => {
+        setWsConnected(false);
+        notifyConnectedViaRest();
+      }
     );
+
+    const restPairTimer = setTimeout(() => {
+      if (!ws.isOpen()) {
+        notifyConnectedViaRest();
+      }
+    }, 900);
 
     wsRef.current = ws;
 
     return () => {
+      clearTimeout(restPairTimer);
       isStreamingRef.current = false;
       stopGpsTracking();
       stopMotionSensors();

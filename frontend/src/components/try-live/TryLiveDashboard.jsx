@@ -61,10 +61,14 @@ export default function TryLiveDashboard({
   const [historyMessage, setHistoryMessage] = useState(null);
   const lastTelemetryTsRef = useRef(null);
   const lastCenteredCoordRef = useRef(null);
+  const sessionStatusRef = useRef('WAITING_FOR_PHONE');
 
   // Live Telemetry & Decisions
   const [telemetry, setTelemetry] = useState(null);
   const [sessionStatus, setSessionStatus] = useState('WAITING_FOR_PHONE'); // WAITING_FOR_PHONE, CONNECTED, STREAMING, PAUSED, STOPPED
+  useEffect(() => {
+    sessionStatusRef.current = sessionStatus;
+  }, [sessionStatus]);
   const [gpsStatus, setGpsStatus] = useState('UNAVAILABLE');
   const [motionStatus, setMotionStatus] = useState('IDLE');
   const [motionActivity, setMotionActivity] = useState('UNKNOWN');
@@ -544,7 +548,7 @@ export default function TryLiveDashboard({
     setTimeout(() => setCopyFeedback(false), 2000);
   };
 
-  // 3. Connect Laptop WebSocket Stream (with REST fallback poll when WS is reconnecting)
+  // 3. Connect Laptop WebSocket Stream (with REST sync on open and while waiting for phone pairing)
   useEffect(() => {
     if (!sessionId) return;
 
@@ -552,17 +556,25 @@ export default function TryLiveDashboard({
       sessionId,
       'laptop',
       applyStatusFrameData,
-      () => setWsConnected(true),
+      async () => {
+        setWsConnected(true);
+        const snap = await fetchTryLiveStatus(sessionId);
+        if (snap) applyStatusFrameData(snap);
+      },
       () => setWsConnected(false),
       () => setWsConnected(false)
     );
 
     const pollTimer = setInterval(async () => {
-      if (!ws.isOpen()) {
+      if (
+        !ws.isOpen() ||
+        sessionStatusRef.current === 'WAITING_FOR_PHONE' ||
+        sessionStatusRef.current === 'DISCONNECTED'
+      ) {
         const statusSnap = await fetchTryLiveStatus(sessionId);
         if (statusSnap) applyStatusFrameData(statusSnap);
       }
-    }, 3000);
+    }, 2500);
 
     return () => {
       clearInterval(pollTimer);
