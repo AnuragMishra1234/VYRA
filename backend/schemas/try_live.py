@@ -101,3 +101,16 @@ class SessionStatusResponse(BaseModel):
     decision: Optional[VyraDecisionSnapshot] = None
     latest_telemetry: Optional[Dict[str, Any]] = None
     recent_events: List[TimelineEvent] = Field(default_factory=list)
+
+
+class SessionHistorySummary(BaseModel):
+    session_id: str
+    status: str
+    created_at: float
+    last_activity_time: float
+    packet_count: int
+    phone_connected: bool
+    laptop_connected: bool
+    gps_status: str
+    current_mode: str
+    last_coord: Optional[Dict[str, float]] = None

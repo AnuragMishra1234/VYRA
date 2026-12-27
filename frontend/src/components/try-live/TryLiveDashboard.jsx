@@ -32,6 +32,7 @@ import {
 } from 'lucide-react';
 import {
   createTryLiveSession,
+  fetchTryLiveSessions,
   fetchTryLiveStatus,
   fetchTryLiveHistory,
   sendTryLiveControl,
@@ -53,6 +54,9 @@ export default function TryLiveDashboard({
   const [copyFeedback, setCopyFeedback] = useState(false);
   const [wsConnected, setWsConnected] = useState(false);
   const [isRefreshingLocation, setIsRefreshingLocation] = useState(false);
+  const [isCreatingSession, setIsCreatingSession] = useState(false);
+  const [sessionHistory, setSessionHistory] = useState([]);
+  const [historyMessage, setHistoryMessage] = useState(null);
   const lastTelemetryTsRef = useRef(null);
   const lastCenteredCoordRef = useRef(null);
 
@@ -97,6 +101,92 @@ export default function TryLiveDashboard({
 
   const SESSION_STORAGE_KEY = 'vyra_try_live_session_id';
   const LOCAL_IPS_STORAGE_KEY = 'vyra_try_live_local_ips';
+  const SESSION_HISTORY_KEY = 'vyra_try_live_session_history';
+  const MAX_SESSION_HISTORY = 7;
+
+  const readStoredHistory = () => {
+    try {
+      const parsed = JSON.parse(window.localStorage.getItem(SESSION_HISTORY_KEY) || '[]');
+      return Array.isArray(parsed) ? parsed.slice(0, MAX_SESSION_HISTORY) : [];
+    } catch {
+      return [];
+    }
+  };
+
+  const persistSessionHistory = (items) => {
+    const trimmed = items.slice(0, MAX_SESSION_HISTORY);
+    setSessionHistory(trimmed);
+    try {
+      window.localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(trimmed));
+    } catch {
+      // ignore storage errors
+    }
+    return trimmed;
+  };
+
+  const upsertSessionHistory = (entry) => {
+    if (!entry?.session_id) return;
+    setSessionHistory((prev) => {
+      const existing = prev.find((item) => item.session_id === entry.session_id) || {};
+      const merged = {
+        ...existing,
+        ...entry,
+        last_activity_ms: entry.last_activity_ms || Date.now(),
+      };
+      const next = [merged, ...prev.filter((item) => item.session_id !== entry.session_id)].slice(
+        0,
+        MAX_SESSION_HISTORY
+      );
+      try {
+        window.localStorage.setItem(SESSION_HISTORY_KEY, JSON.stringify(next));
+      } catch {
+        // ignore storage errors
+      }
+      return next;
+    });
+  };
+
+  const syncSessionHistory = async () => {
+    const backendSessions = await fetchTryLiveSessions();
+    const localStored = readStoredHistory();
+
+    if (!Array.isArray(backendSessions)) {
+      persistSessionHistory(localStored);
+      return localStored;
+    }
+
+    const backendMap = new Map(backendSessions.map((s) => [s.session_id, s]));
+    const mergedList = [];
+
+    for (const s of backendSessions) {
+      mergedList.push({
+        session_id: s.session_id,
+        status: s.status,
+        packet_count: s.packet_count,
+        current_mode: s.current_mode || 'HYBRID',
+        gps_status: s.gps_status || 'UNAVAILABLE',
+        working: true,
+        last_activity_ms: Math.round((s.last_activity_time || s.created_at || Date.now() / 1000) * 1000),
+      });
+    }
+
+    for (const item of localStored) {
+      if (!item?.session_id || backendMap.has(item.session_id)) continue;
+      mergedList.push({
+        ...item,
+        status: 'EXPIRED',
+        working: false,
+      });
+    }
+
+    return persistSessionHistory(mergedList);
+  };
+
+  const handleFlushExpiredHistory = () => {
+    const onlyWorking = sessionHistory.filter((s) => s.working).slice(0, MAX_SESSION_HISTORY);
+    persistSessionHistory(onlyWorking);
+    setHistoryMessage(null);
+  };
 
   const getHostSelectionContext = () => {
     const hostname = window.location.hostname;
@@ -150,6 +240,18 @@ export default function TryLiveDashboard({
     if (data.recent_events && data.recent_events.length > 0) {
       setEvents(data.recent_events);
     }
+
+    if (data.session_id) {
+      upsertSessionHistory({
+        session_id: data.session_id,
+        status: data.status || 'STREAMING',
+        packet_count: data.packet_count ?? 0,
+        current_mode: data.current_mode || data.decision?.selected_mode || 'HYBRID',
+        gps_status: data.gps_status || 'UNAVAILABLE',
+        working: true,
+        last_activity_ms: Date.now(),
+      });
+    }
   };
 
   const hydrateTrailFromHistory = async (sid) => {
@@ -202,6 +304,7 @@ export default function TryLiveDashboard({
           setSessionId(existingSnap.session_id);
           applyStatusFrameData(existingSnap);
           hydrateTrailFromHistory(existingSnap.session_id);
+          syncSessionHistory();
 
           const primary = isHostedPublic
             ? window.location.origin
@@ -231,6 +334,16 @@ export default function TryLiveDashboard({
       setSessionError(null);
       setSession(res);
       setSessionId(res.session_id);
+      upsertSessionHistory({
+        session_id: res.session_id,
+        status: res.status || 'WAITING_FOR_PHONE',
+        packet_count: 0,
+        current_mode: 'HYBRID',
+        gps_status: 'UNAVAILABLE',
+        working: true,
+        last_activity_ms: Date.now(),
+      });
+      syncSessionHistory();
 
       const primary = isHostedPublic
         ? window.location.origin
@@ -246,22 +359,7 @@ export default function TryLiveDashboard({
     };
   }, []);
 
-  const handleNewSession = async () => {
-    const { isHostedPublic, port } = getHostSelectionContext();
-    setSessionError(null);
-    const res = await createTryLiveSession(port);
-    if (!res || res.offline || !res.session_id) {
-      setSessionError(res?.error || 'Unable to create new TRY-LIVE session.');
-      return;
-    }
-
-    try {
-      window.localStorage.setItem(SESSION_STORAGE_KEY, res.session_id);
-      window.localStorage.setItem(LOCAL_IPS_STORAGE_KEY, JSON.stringify(res.local_ips || []));
-    } catch {
-      // ignore storage errors
-    }
-
+  const resetActiveMapAndTelemetry = () => {
     lastTelemetryTsRef.current = null;
     lastCenteredCoordRef.current = null;
     setTelemetry(null);
@@ -282,14 +380,94 @@ export default function TryLiveDashboard({
       accuracyCircleRef.current.remove();
       accuracyCircleRef.current = null;
     }
+  };
 
-    setSession(res);
-    setSessionId(res.session_id);
+  const handleSwitchSession = async (targetSid) => {
+    if (!targetSid || targetSid === sessionId) return;
+    setHistoryMessage(null);
+    const snap = await fetchTryLiveStatus(targetSid);
+    if (!snap || !snap.session_id) {
+      upsertSessionHistory({
+        session_id: targetSid,
+        status: 'EXPIRED',
+        working: false,
+      });
+      setHistoryMessage(`Session ${targetSid} is no longer active on the server.`);
+      return;
+    }
+
+    let cachedIps = session?.local_ips || [];
+    if (!cachedIps.length) {
+      try {
+        cachedIps = JSON.parse(window.localStorage.getItem(LOCAL_IPS_STORAGE_KEY) || '[]');
+      } catch {
+        cachedIps = [];
+      }
+    }
+
+    try {
+      window.localStorage.setItem(SESSION_STORAGE_KEY, targetSid);
+    } catch {
+      // ignore storage errors
+    }
+
+    resetActiveMapAndTelemetry();
+    setSessionError(null);
+    setSession({ session_id: snap.session_id, local_ips: cachedIps });
+    setSessionId(snap.session_id);
+    applyStatusFrameData(snap);
+    await hydrateTrailFromHistory(snap.session_id);
+
+    const { isHostedPublic } = getHostSelectionContext();
     const primary = isHostedPublic
       ? window.location.origin
-      : (res.local_ips && res.local_ips.length > 0 ? res.local_ips[0] : window.location.hostname || '127.0.0.1');
+      : (cachedIps.length > 0 ? cachedIps[0] : window.location.hostname || '127.0.0.1');
     setSelectedHost(primary);
-    generateQr(primary, res.session_id);
+    generateQr(primary, snap.session_id);
+    syncSessionHistory();
+  };
+
+  const handleNewSession = async () => {
+    if (isCreatingSession) return;
+    setIsCreatingSession(true);
+    try {
+      const { isHostedPublic, port } = getHostSelectionContext();
+      setSessionError(null);
+      setHistoryMessage(null);
+      const res = await createTryLiveSession(port);
+      if (!res || res.offline || !res.session_id) {
+        setSessionError(res?.error || 'Unable to create new TRY-LIVE session.');
+        return;
+      }
+
+      try {
+        window.localStorage.setItem(SESSION_STORAGE_KEY, res.session_id);
+        window.localStorage.setItem(LOCAL_IPS_STORAGE_KEY, JSON.stringify(res.local_ips || []));
+      } catch {
+        // ignore storage errors
+      }
+
+      resetActiveMapAndTelemetry();
+      setSession(res);
+      setSessionId(res.session_id);
+      upsertSessionHistory({
+        session_id: res.session_id,
+        status: res.status || 'WAITING_FOR_PHONE',
+        packet_count: 0,
+        current_mode: 'HYBRID',
+        gps_status: 'UNAVAILABLE',
+        working: true,
+        last_activity_ms: Date.now(),
+      });
+      syncSessionHistory();
+      const primary = isHostedPublic
+        ? window.location.origin
+        : (res.local_ips && res.local_ips.length > 0 ? res.local_ips[0] : window.location.hostname || '127.0.0.1');
+      setSelectedHost(primary);
+      generateQr(primary, res.session_id);
+    } finally {
+      setIsCreatingSession(false);
+    }
   };
 
   // 2. Generate QR Code when Host or Session changes
@@ -764,15 +942,100 @@ export default function TryLiveDashboard({
 
                   <button
                     onClick={handleNewSession}
-                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 transition"
+                    disabled={isCreatingSession}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-mono bg-slate-900 hover:bg-slate-800 disabled:opacity-50 border border-slate-800 text-slate-300 transition"
                     title="Generate a brand-new QR session ID (otherwise your current session stays active across page reloads)"
                   >
-                    <RotateCcw className="w-3.5 h-3.5 text-slate-400" />
-                    <span>New Session</span>
+                    <RotateCcw className={`w-3.5 h-3.5 text-slate-400 ${isCreatingSession ? 'animate-spin' : ''}`} />
+                    <span>{isCreatingSession ? 'Creating...' : 'New Session'}</span>
                   </button>
                 </div>
               </div>
             </div>
+
+            {/* Session History (Up to 7 recent sessions, older entries flushed automatically) */}
+            {sessionHistory.length > 0 && (
+              <div className="mt-4 pt-3.5 border-t border-slate-800/80 space-y-2 font-mono">
+                <div className="flex items-center justify-between gap-2 text-[10px] uppercase tracking-wider text-slate-400">
+                  <span>Session History ({sessionHistory.length}/{MAX_SESSION_HISTORY})</span>
+                  <div className="flex items-center gap-2">
+                    {sessionHistory.some((s) => !s.working) && (
+                      <button
+                        onClick={handleFlushExpiredHistory}
+                        className="text-rose-300 hover:text-rose-200 underline"
+                      >
+                        Flush Expired
+                      </button>
+                    )}
+                    <button
+                      onClick={syncSessionHistory}
+                      className="text-cyan-400 hover:text-cyan-300"
+                      title="Check which recent sessions are still active on the backend"
+                    >
+                      Check Active
+                    </button>
+                  </div>
+                </div>
+
+                {historyMessage && (
+                  <div className="text-[11px] text-amber-300 bg-amber-950/40 border border-amber-800/60 rounded-lg px-2.5 py-1.5">
+                    {historyMessage}
+                  </div>
+                )}
+
+                <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                  {sessionHistory.map((item) => {
+                    const isCurrent = item.session_id === sessionId;
+                    const isWorking = item.working !== false;
+                    return (
+                      <div
+                        key={item.session_id}
+                        className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg border text-[11px] ${
+                          isCurrent
+                            ? 'bg-cyan-950/40 border-cyan-500/50 text-slate-100'
+                            : 'bg-slate-950/70 border-slate-800/80 text-slate-300'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                              isCurrent
+                                ? 'bg-cyan-400'
+                                : isWorking
+                                ? 'bg-emerald-400'
+                                : 'bg-slate-600'
+                            }`}
+                          />
+                          <span className="font-bold truncate">{item.session_id}</span>
+                          <span className="text-[10px] text-slate-400 truncate">
+                            {isWorking
+                              ? `${item.packet_count ?? 0} pkts • ${item.status || 'READY'}`
+                              : 'Expired'}
+                          </span>
+                        </div>
+
+                        {isCurrent ? (
+                          <span className="text-[10px] font-bold text-cyan-300 px-2 py-0.5 rounded bg-cyan-950/80 border border-cyan-700/60 shrink-0">
+                            ACTIVE
+                          </span>
+                        ) : isWorking ? (
+                          <button
+                            onClick={() => handleSwitchSession(item.session_id)}
+                            className="text-[10px] font-bold text-emerald-300 hover:text-white px-2 py-0.5 rounded bg-emerald-950/70 hover:bg-emerald-800/70 border border-emerald-700/60 transition shrink-0"
+                          >
+                            Continue
+                          </button>
+                        ) : (
+                          <span className="text-[10px] text-slate-500 px-1.5 shrink-0">
+                            Offline
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Card 2: VYRA Sensor Intelligence & GPS Observation Panel */}

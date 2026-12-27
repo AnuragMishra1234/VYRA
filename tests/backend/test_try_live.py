@@ -274,3 +274,22 @@ def test_refresh_location_control_and_coordinate_move():
         assert res_move.status_code == 200
         assert res_move.json()["latest_telemetry"]["coord"]["lat"] == 28.6139
         assert res_move.json()["latest_telemetry"]["coord"]["lon"] == 77.2090
+
+
+def test_session_history_capped_at_7_and_older_flushed():
+    """Verify backend session history retains at most 7 sessions and flushes older ones."""
+    created_ids = []
+    for _ in range(9):
+        res = client.post("/api/try-live/session")
+        assert res.status_code == 200
+        created_ids.append(res.json()["session_id"])
+
+    list_res = client.get("/api/try-live/sessions")
+    assert list_res.status_code == 200
+    listed = list_res.json()
+    assert len(listed) <= 7
+    listed_ids = {item["session_id"] for item in listed}
+    assert created_ids[-1] in listed_ids
+    # Oldest session(s) must have been flushed cleanly
+    assert created_ids[0] not in listed_ids
+    assert client.get(f"/api/try-live/session/{created_ids[0]}").status_code == 404

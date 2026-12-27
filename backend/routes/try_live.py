@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from typing import Optional
+from typing import List, Optional
 from fastapi import APIRouter, HTTPException, Query, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel
 
@@ -12,6 +12,7 @@ from backend.schemas.try_live import (
     CreateSessionRequest,
     CreateSessionResponse,
     PhoneTelemetryPayload,
+    SessionHistorySummary,
     SessionStatusResponse,
 )
 from backend.services.try_live_service import try_live_service
@@ -22,6 +23,12 @@ logger = logging.getLogger(__name__)
 
 class ControlRequest(BaseModel):
     action: str  # start, pause, stop, clear_trail
+
+
+@router.get("/sessions", response_model=List[SessionHistorySummary])
+async def list_tracking_sessions():
+    """Return the up to 7 most recent active TRY-LIVE sessions on the backend."""
+    return try_live_service.list_sessions()
 
 
 @router.post("/session", response_model=CreateSessionResponse)

@@ -24,6 +24,7 @@ from backend.schemas.try_live import (
     CostBreakdown,
     CreateSessionResponse,
     PhoneTelemetryPayload,
+    SessionHistorySummary,
     SessionStatusResponse,
     TimelineEvent,
     VyraDecisionSnapshot,
@@ -278,9 +279,54 @@ class TryLiveSession:
 class TryLiveService:
     """Singleton service orchestrating TRY-LIVE sessions and real-time sensor streams."""
 
+    MAX_SESSION_HISTORY = 7
+
     def __init__(self):
         self.sessions: Dict[str, TryLiveSession] = {}
         self._background_task: Optional[asyncio.Task] = None
+
+    def _flush_excess_sessions(self, keep_session_id: Optional[str] = None):
+        """Retain at most MAX_SESSION_HISTORY (7) recent sessions, flushing older entries."""
+        if len(self.sessions) <= self.MAX_SESSION_HISTORY:
+            return
+        candidates = sorted(
+            self.sessions.values(),
+            key=lambda s: (
+                1 if s.session_id == keep_session_id else 0,
+                1 if (s.phone_connected or s.laptop_connected) else 0,
+                s.last_activity_time,
+                s.created_at,
+            ),
+        )
+        while len(self.sessions) > self.MAX_SESSION_HISTORY and candidates:
+            victim = candidates.pop(0)
+            if victim.session_id == keep_session_id:
+                continue
+            self.sessions.pop(victim.session_id, None)
+            logger.info("Flushed old TRY-LIVE session %s (cap=%d)", victim.session_id, self.MAX_SESSION_HISTORY)
+
+    def list_sessions(self) -> List[SessionHistorySummary]:
+        """Return up to MAX_SESSION_HISTORY recent sessions sorted newest-first."""
+        ordered = sorted(
+            self.sessions.values(),
+            key=lambda s: (s.last_activity_time, s.created_at),
+            reverse=True,
+        )[: self.MAX_SESSION_HISTORY]
+        return [
+            SessionHistorySummary(
+                session_id=s.session_id,
+                status=s.status,
+                created_at=s.created_at,
+                last_activity_time=s.last_activity_time,
+                packet_count=len(s.history),
+                phone_connected=s.phone_connected,
+                laptop_connected=s.laptop_connected,
+                gps_status=s.gps_status,
+                current_mode=s.current_decision.selected_mode if s.current_decision else "HYBRID",
+                last_coord=s.last_gps_coord,
+            )
+            for s in ordered
+        ]
 
     def start_background_watcher(self):
         """Start the background GPS staleness and cleanup watcher loop."""
@@ -360,6 +406,7 @@ class TryLiveService:
         session_id = f"SES-{secrets.token_hex(3).upper()}"
         session = TryLiveSession(session_id, host_port=port, host_override=host_override)
         self.sessions[session_id] = session
+        self._flush_excess_sessions(keep_session_id=session_id)
 
         # Ensure background loop is running
         self.start_background_watcher()
@@ -398,6 +445,7 @@ class TryLiveService:
             # Create session on-demand if connecting with an existing ID
             session = TryLiveSession(session_id)
             self.sessions[session_id] = session
+            self._flush_excess_sessions(keep_session_id=session_id)
             self.start_background_watcher()
 
         await websocket.accept()
@@ -465,6 +513,7 @@ class TryLiveService:
         if not session:
             session = TryLiveSession(session_id)
             self.sessions[session_id] = session
+            self._flush_excess_sessions(keep_session_id=session_id)
             self.start_background_watcher()
 
         now = time.time()
@@ -594,6 +643,7 @@ class TryLiveService:
         if not session:
             session = TryLiveSession(session_id)
             self.sessions[session_id] = session
+            self._flush_excess_sessions(keep_session_id=session_id)
             self.start_background_watcher()
 
         if action == "start":

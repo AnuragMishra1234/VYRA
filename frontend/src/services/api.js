@@ -454,6 +454,18 @@ export async function createTryLiveSession(port = 8000, hostOverride = null) {
   }
 }
 
+export async function fetchTryLiveSessions() {
+  try {
+    const res = await fetch(`${API_BASE}/api/try-live/sessions`, {
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!res.ok) throw new Error(`Fetch TryLive sessions failed: ${res.statusText}`);
+    return await res.json();
+  } catch (err) {
+    return null;
+  }
+}
+
 export async function fetchTryLiveStatus(sessionId) {
   try {
     const res = await fetch(`${API_BASE}/api/try-live/session/${encodeURIComponent(sessionId)}`, {
