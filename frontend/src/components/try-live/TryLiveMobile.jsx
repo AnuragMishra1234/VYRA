@@ -59,7 +59,30 @@ export default function TryLiveMobile() {
   const motionReceivedRef = useRef(false);
   const gpsGrantedRef = useRef(false);
   const lastGpsFixTimeRef = useRef(0);
+  const lastGpsSensorTsRef = useRef(null);
   const gpsPollInFlightRef = useRef(false);
+  const wakeLockRef = useRef(null);
+
+  const requestScreenWakeLock = async () => {
+    try {
+      if ('wakeLock' in navigator && !wakeLockRef.current) {
+        wakeLockRef.current = await navigator.wakeLock.request('screen');
+      }
+    } catch {
+      // Ignore if Wake Lock unsupported or disallowed
+    }
+  };
+
+  const releaseScreenWakeLock = () => {
+    try {
+      if (wakeLockRef.current) {
+        wakeLockRef.current.release();
+        wakeLockRef.current = null;
+      }
+    } catch {
+      wakeLockRef.current = null;
+    }
+  };
 
   // Sync refs for event listeners
   useEffect(() => {
@@ -130,6 +153,7 @@ export default function TryLiveMobile() {
       isStreamingRef.current = false;
       stopGpsTracking();
       stopMotionSensors();
+      releaseScreenWakeLock();
       if (ws) ws.close();
     };
   }, [sessionId]);
@@ -334,7 +358,14 @@ export default function TryLiveMobile() {
     }
     setGpsStatus('GRANTED');
     setErrorMessage(null);
-    lastGpsFixTimeRef.current = Date.now();
+    const sensorTs = pos.timestamp || Date.now();
+    const prev = latestCoordsRef.current;
+    const coordChanged =
+      !prev || prev.latitude !== pos.coords.latitude || prev.longitude !== pos.coords.longitude;
+    if (sensorTs !== lastGpsSensorTsRef.current || coordChanged) {
+      lastGpsFixTimeRef.current = Date.now();
+      lastGpsSensorTsRef.current = sensorTs;
+    }
     const c = {
       latitude: pos.coords.latitude,
       longitude: pos.coords.longitude,
@@ -342,7 +373,7 @@ export default function TryLiveMobile() {
       altitude: isNum(pos.coords.altitude) ? parseFloat(pos.coords.altitude.toFixed(1)) : null,
       speed: isNum(pos.coords.speed) ? parseFloat(pos.coords.speed.toFixed(2)) : null,
       heading: isNum(pos.coords.heading) ? parseFloat(pos.coords.heading.toFixed(1)) : null,
-      timestamp: pos.timestamp || Date.now(),
+      timestamp: sensorTs,
     };
     latestCoordsRef.current = c;
     setCoords(c);
@@ -433,10 +464,10 @@ export default function TryLiveMobile() {
     }, 200); // 5 Hz motion broadcast
 
     const gpsRefreshTimer = setInterval(() => {
-      if (isStreamingRef.current && Date.now() - lastGpsFixTimeRef.current > 3500) {
+      if (isStreamingRef.current && Date.now() - lastGpsFixTimeRef.current > 2000) {
         refreshCurrentGpsPosition();
       }
-    }, 3500);
+    }, 2000);
 
     return () => {
       clearInterval(motionTimer);
@@ -453,6 +484,7 @@ export default function TryLiveMobile() {
     isStreamingRef.current = true;
     setIsStreaming(true);
     setErrorMessage(null);
+    requestScreenWakeLock();
     await startMotionSensors();
     startGpsTracking();
     sendTryLiveControl(sessionId, 'start');
@@ -462,6 +494,7 @@ export default function TryLiveMobile() {
     setIsStreaming(false);
     stopGpsTracking();
     stopMotionSensors();
+    releaseScreenWakeLock();
     sendTryLiveControl(sessionId, 'pause');
   };
 
@@ -469,6 +502,7 @@ export default function TryLiveMobile() {
     setIsStreaming(false);
     stopGpsTracking();
     stopMotionSensors();
+    releaseScreenWakeLock();
     sendTryLiveControl(sessionId, 'stop');
   };
 

@@ -80,6 +80,9 @@ export default function TryLiveDashboard({
   const markerRef = useRef(null);
   const accuracyCircleRef = useRef(null);
   const breadcrumbPolylineRef = useRef(null);
+  const displayedCoordRef = useRef(null);
+  const markerAnimRef = useRef(null);
+  const lastIconKeyRef = useRef('');
   const [autoFollow, setAutoFollow] = useState(true);
   const [baseMapStyle, setBaseMapStyle] = useState('dark'); // 'dark', 'osm', 'satellite'
   const baseTileLayerRef = useRef(null);
@@ -362,6 +365,12 @@ export default function TryLiveDashboard({
   const resetActiveMapAndTelemetry = () => {
     lastTelemetryTsRef.current = null;
     lastCenteredCoordRef.current = null;
+    displayedCoordRef.current = null;
+    lastIconKeyRef.current = '';
+    if (markerAnimRef.current) {
+      cancelAnimationFrame(markerAnimRef.current);
+      markerAnimRef.current = null;
+    }
     setTelemetry(null);
     setHistoryTrail([]);
     setEvents([]);
@@ -577,6 +586,10 @@ export default function TryLiveDashboard({
 
     return () => {
       if (resizeObserver) resizeObserver.disconnect();
+      if (markerAnimRef.current) {
+        cancelAnimationFrame(markerAnimRef.current);
+        markerAnimRef.current = null;
+      }
       if (mapInstanceRef.current) {
         try {
           mapInstanceRef.current.remove();
@@ -617,7 +630,7 @@ export default function TryLiveDashboard({
     baseTileLayerRef.current.bringToBack();
   }, [baseMapStyle]);
 
-  // 6. Update Real-Time Phone Location Marker, Accuracy Circle, and Trail
+  // 6. Update Real-Time Phone Location Marker (with smooth 60fps glide), Accuracy Circle, and Trail
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !telemetry?.coord) return;
@@ -625,40 +638,42 @@ export default function TryLiveDashboard({
     const { lat, lon } = telemetry.coord;
     const accuracy = telemetry.accuracy_m || 8.0;
     const mode = telemetry.selected_mode || 'HYBRID';
-    const heading = telemetry.gps?.heading_deg || null;
+    const heading = telemetry.gps?.heading_deg ?? null;
+    const roundedHeading = heading !== null ? Math.round(heading / 5) * 5 : 'none';
+    const iconKey = `${mode}:${roundedHeading}`;
 
-    // A. Phone Location Marker with Directional Heading
+    // A. Phone Location Marker with Directional Heading (only rebuild DOM icon when mode/heading actually changes)
     const markerColor =
       mode === 'DR' ? '#f97316' : mode === 'GNSS' ? '#38bdf8' : '#10b981';
 
-    const iconHtml = `
-      <div style="position: relative; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center;">
-        <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: ${markerColor}33; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
-        <div style="width: 22px; height: 22px; border-radius: 50%; background: ${markerColor}; border: 3px solid #ffffff; box-shadow: 0 0 12px ${markerColor}; display: flex; align-items: center; justify-content: center; transform: rotate(${heading ? heading : 0}deg);">
-          ${heading !== null ? '<div style="width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 8px solid #ffffff; margin-bottom: 2px;"></div>' : ''}
+    if (!markerRef.current || lastIconKeyRef.current !== iconKey) {
+      const iconHtml = `
+        <div style="position: relative; width: 42px; height: 42px; display: flex; align-items: center; justify-content: center;">
+          <div style="position: absolute; width: 36px; height: 36px; border-radius: 50%; background: ${markerColor}33; animation: ping 2s cubic-bezier(0, 0, 0.2, 1) infinite;"></div>
+          <div style="width: 22px; height: 22px; border-radius: 50%; background: ${markerColor}; border: 3px solid #ffffff; box-shadow: 0 0 12px ${markerColor}; display: flex; align-items: center; justify-content: center; transform: rotate(${heading !== null ? heading : 0}deg); transition: transform 0.35s ease-out;">
+            ${heading !== null ? '<div style="width: 0; height: 0; border-left: 4px solid transparent; border-right: 4px solid transparent; border-bottom: 8px solid #ffffff; margin-bottom: 2px;"></div>' : ''}
+          </div>
         </div>
-      </div>
-    `;
+      `;
 
-    const icon = L.divIcon({
-      html: iconHtml,
-      className: 'vyra-phone-marker',
-      iconSize: [42, 42],
-      iconAnchor: [21, 21],
-    });
+      const icon = L.divIcon({
+        html: iconHtml,
+        className: 'vyra-phone-marker',
+        iconSize: [42, 42],
+        iconAnchor: [21, 21],
+      });
 
-    if (markerRef.current) {
-      markerRef.current.setLatLng([lat, lon]);
-      markerRef.current.setIcon(icon);
-    } else {
-      markerRef.current = L.marker([lat, lon], { icon }).addTo(map);
+      if (markerRef.current) {
+        markerRef.current.setIcon(icon);
+      } else {
+        markerRef.current = L.marker([lat, lon], { icon }).addTo(map);
+        displayedCoordRef.current = { lat, lon };
+      }
+      lastIconKeyRef.current = iconKey;
     }
 
-    // B. Accuracy Radius Circle
-    if (accuracyCircleRef.current) {
-      accuracyCircleRef.current.setLatLng([lat, lon]);
-      accuracyCircleRef.current.setRadius(accuracy);
-    } else {
+    // B. Accuracy Radius Circle (create if needed)
+    if (!accuracyCircleRef.current) {
       accuracyCircleRef.current = L.circle([lat, lon], {
         radius: accuracy,
         color: markerColor,
@@ -666,6 +681,53 @@ export default function TryLiveDashboard({
         fillOpacity: 0.12,
         weight: 1.5,
       }).addTo(map);
+    } else {
+      accuracyCircleRef.current.setRadius(accuracy);
+      accuracyCircleRef.current.setStyle({ color: markerColor, fillColor: markerColor });
+    }
+
+    // Smoothly glide marker + accuracy circle from previous displayed coord to new coord
+    const startCoord = displayedCoordRef.current;
+    const targetChanged =
+      !startCoord || startCoord.lat !== lat || startCoord.lon !== lon;
+
+    if (targetChanged) {
+      if (markerAnimRef.current) {
+        cancelAnimationFrame(markerAnimRef.current);
+        markerAnimRef.current = null;
+      }
+
+      const jumpDistance = startCoord ? map.distance([startCoord.lat, startCoord.lon], [lat, lon]) : Infinity;
+      if (!startCoord || jumpDistance >= 500 || jumpDistance < 0.05) {
+        markerRef.current?.setLatLng([lat, lon]);
+        accuracyCircleRef.current?.setLatLng([lat, lon]);
+        displayedCoordRef.current = { lat, lon };
+      } else {
+        const fromLat = startCoord.lat;
+        const fromLon = startCoord.lon;
+        const startTs = performance.now();
+        const durationMs = 450;
+
+        const stepGlide = (nowTs) => {
+          const elapsed = nowTs - startTs;
+          const t = Math.min(1, elapsed / durationMs);
+          const eased = 1 - Math.pow(1 - t, 3);
+          const curLat = fromLat + (lat - fromLat) * eased;
+          const curLon = fromLon + (lon - fromLon) * eased;
+          markerRef.current?.setLatLng([curLat, curLon]);
+          accuracyCircleRef.current?.setLatLng([curLat, curLon]);
+          displayedCoordRef.current = { lat: curLat, lon: curLon };
+
+          if (t < 1) {
+            markerAnimRef.current = requestAnimationFrame(stepGlide);
+          } else {
+            displayedCoordRef.current = { lat, lon };
+            markerAnimRef.current = null;
+          }
+        };
+
+        markerAnimRef.current = requestAnimationFrame(stepGlide);
+      }
     }
 
     // C. Polyline Breadcrumb Trail
@@ -693,7 +755,7 @@ export default function TryLiveDashboard({
         if (!prevCenter || currentDist > 250) {
           map.setView([lat, lon], Math.max(map.getZoom(), 16), { animate: false });
         } else {
-          map.panTo([lat, lon], { animate: true, duration: 0.4 });
+          map.panTo([lat, lon], { animate: true, duration: 0.45, easeLinearity: 0.35 });
         }
         lastCenteredCoordRef.current = { lat, lon };
       }
