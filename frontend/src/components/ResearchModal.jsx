@@ -34,6 +34,18 @@ export default function ResearchModal({ isOpen, onClose }) {
     loadData();
   }, [isOpen]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const handleKey = (e) => {
+      if (e.key === 'Escape') {
+        if (selectedFigure) setSelectedFigure(null);
+        else onClose();
+      }
+    };
+    window.addEventListener('keydown', handleKey);
+    return () => window.removeEventListener('keydown', handleKey);
+  }, [isOpen, selectedFigure, onClose]);
+
   if (!isOpen) return null;
 
   const renderTable = (rows, columns) => {
@@ -101,6 +113,7 @@ export default function ResearchModal({ isOpen, onClose }) {
           </div>
           <button
             onClick={onClose}
+            aria-label="Close modal"
             className="p-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-400 hover:text-white transition"
           >
             <X className="w-5 h-5" />

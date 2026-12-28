@@ -1,0 +1,371 @@
+VYRA - EXTERNAL VIVA PREPARATION GUIDE (VTU MAJOR PROJECT)
+================================================================================
+Official Title:
+Forecast-Driven Adaptive Switching between GNSS, Dead Reckoning and Hybrid
+Fusion for Resilient Vehicle Localization
+
+================================================================================
+1. ONE-MINUTE INTRODUCTION (SAY THIS AT THE START)
+================================================================================
+"Good morning/afternoon Sir/Madam. Our project is VYRA - Forecast-Driven Adaptive
+Switching between GNSS, Dead Reckoning, and Hybrid Fusion for Resilient Vehicle
+Localization.
+
+In normal autonomous navigation, vehicles rely on GNSS (GPS) or a fixed Kalman
+Filter combining GNSS and inertial sensors. However, in urban canyons, underpasses,
+and tunnels, GPS signals degrade or drop completely. Conventional reactive systems
+only detect the error AFTER bad GPS measurements have already corrupted the
+filter.
+
+VYRA solves this proactively. It extracts real-time signal quality and motion
+features, uses a trained XGBoost classifier to predict upcoming GNSS degradation,
+and uses an action-conditioned XGBoost regressor to forecast what localization
+error each candidate mode (GNSS, HYBRID, or Dead Reckoning) will have over the
+next 3.0 seconds. Based on these forecasts plus an analytical Dead Reckoning
+survivability model, an adaptive policy with hysteresis and dwell-time control
+switches smoothly to the safest mode BEFORE localization error breaches our
+5-meter safety limit. Evaluated on 24,621 epochs of real driving data (IO-VNBD),
+VYRA achieves 0.399 m Average Trajectory Error - reducing error by 44.0%
+compared to reactive switching."
+
+================================================================================
+2. COMPLETE PROJECT EXPLANATION & PROBLEM SOLVED
+================================================================================
+- Why GNSS fails: Satellite signals suffer from multipath reflections off tall
+  buildings, low satellite visibility, high HDOP/VDOP, and complete signal
+  blockage in tunnels/bridges.
+- Why Pure Dead Reckoning (DR) fails long-term: DR integrates wheel speed and
+  gyroscope yaw rate without external references, so sensor bias causes quadratic
+  position drift over long periods (720.20 m ATE over 41 minutes without GPS).
+- Why Hybrid EKF Fusion works normally: A 6-state Extended Kalman Filter blends
+  smooth inertial motion with GNSS updates (0.426 m ATE under standard noise),
+  attenuating noisy fixes with adaptive R-matrix covariance inflation.
+- Why Adaptive Mode Selection is still needed: Under severe non-Gaussian GNSS
+  outliers or total outages, VYRA predicts the failure ahead of time and gates/
+  switches away from corrupted GNSS before filter shock occurs (0.399 m ATE).
+
+================================================================================
+3. SYSTEM ARCHITECTURE (MODULE BY MODULE)
+================================================================================
+1. preprocessing/ (Data Cleaning, WGS84->ENU Transforms, Causal Splitting)
+   - Synchronizes multi-rate logs to 10 Hz using strictly forward-fill causal
+     alignment (no future peeking).
+   - Converts GPS lat/lon into local East-North-Up (ENU) meters via Bowring
+     WGS84 geodesy (< 0.1 mm roundtrip error).
+   - Splits data strictly by separate driving trips: V-S1 (train), V-S2 (validation
+     & parameter tuning), V-S3a (held-out test, 24,621 epochs / 2,462 s).
+
+2. gnss/ (Signal Quality & Degradation Classifier)
+   - Computes composite GNSS quality score Q_t in [0, 1] from HDOP, VDOP,
+     satellite count, and kinematic consistency.
+   - Runs Platt-calibrated XGBoost classification for degradation probability
+     P(degradation | s_t), providing 3.65 s mean warning lead time on gradual
+     signal drops (fig08_warning_lead_time_distribution.png).
+
+3. navigation/ (6-State EKF & Strapdown Dead Reckoning)
+   - State vector x = [p_E, p_N, v_E, v_N, psi, b_g] (East pos, North pos,
+     East vel, North vel, heading yaw, gyro bias).
+   - Implements Joseph-form covariance updates, Chi-square NIS outlier gating,
+     and adaptive R(Q_t) inflation.
+
+4. forecasting/ & models/ (Action-Conditioned Counterfactual Engine)
+   - Takes 37 features (kinematics, signal history, 3-class one-hot candidate
+     action a in {GNSS, HYBRID, DR}, and action-horizon interactions).
+   - Trained XGBoost model (`models/trained/forecast_xgboost_3s.pkl`) predicts
+     expected future error e_hat(a) for horizon tau = 3.0 s (95.43% Top-1 action
+     match, 0.056 m mean regret vs oracle).
+
+5. policy/ (Survivability, Cost Optimization & Anti-Chattering)
+   - Computes analytical DR survivability T_surv (time until 1-sigma DR error
+     exceeds the 5.0 m safety bound) from Lyapunov variance propagation.
+   - Minimizes multi-objective cost J(A) combining predicted error, safety
+     threshold violation risk, switching penalty (1.0), and DR survivability
+     penalty, enforced with hysteresis (1.5 m) and dwell time (3.0 s in config).
+   - Physical safety gate: if GNSS is unavailable or Q_t == 0, J(GNSS) = infinity.
+
+6. backend/ (FastAPI REST + WebSockets + TRY-LIVE Relay)
+   - Loads precomputed Parquet telemetry cache (24,621 epochs) into memory for
+     sub-millisecond 10 Hz replay streaming (`/api/playback/stream`).
+   - Serves Tables 1-8, 16 figures, Live Navigation simulators, Intelligence
+     Core deterministic replay, ReportLab PDF export, and TRY-LIVE sessions.
+
+7. frontend/ (React 18 + Vite + Tailwind + Leaflet + Plotly)
+   - Landing Overview (interactive simulator, architecture, validated results),
+   - Research Replay Dashboard (#prototype),
+   - Live Navigation Suite (#live-navigation: 8 tabs + VYRA-BOT),
+   - TRY-LIVE Real Smartphone Sensor Demo (#try-live and /try-live/mobile).
+
+================================================================================
+4. DATASET & WHY SELECTED
+================================================================================
+- Dataset: IO-VNBD (Inertial-Odometry & Vehicle Navigation Benchmark Dataset).
+- Contains synchronized smartphone IMU (accelerometer, gyroscope), CAN-bus wheel
+  odometry speed, GNSS receiver outputs (lat/lon, HDOP, VDOP, satellites), and
+  high-precision tactical RTK GNSS/INS reference ground truth.
+- Why selected: Real driving trajectories rather than purely synthetic toy data;
+  diverse road speeds and maneuvers; continuous ground-truth reference; strict
+  separate-trip evaluation prevents data leakage.
+
+================================================================================
+5. TECHNOLOGIES & WHY SELECTED (VS ALTERNATIVES)
+================================================================================
+- XGBoost (vs Deep LSTM/Transformers): Handles tabular heterogeneous features
+  (HDOP, speeds, one-hot actions) cleanly, trains fast, avoids overfitting on
+  limited trips, provides interpretable feature split importance, and executes
+  deterministic low-latency inference on standard laptops without GPUs.
+- 6-State EKF (vs Particle Filter): Deterministic O(n^3) with n=6 runs easily at
+  10+ Hz in real time, whereas Particle Filters require hundreds/thousands of
+  particles.
+- FastAPI + WebSockets (vs Flask/Django): Native asyncio support for real-time
+  10 Hz telemetry streaming and simultaneous phone-to-laptop WebSocket relays.
+- React + Leaflet + OpenStreetMap (vs Google Maps/Mapbox): Keyless free public
+  map tiles requiring zero paid API keys or billing credentials.
+- Apache Parquet Cache (vs CSV/Live Training): Columnar binary format (3.64 MB)
+  gives sub-millisecond random access without running heavy batch pipelines
+  during live playback.
+
+================================================================================
+6. MODEL TRAINING, SPLITTING & ACCURACY SUMMARY (V-S3a TEST RESULTS)
+================================================================================
+- Trajectory-Level Zero-Leakage Split:
+  * Train: V-S1 (used to fit scalers, classifiers, and regressors).
+  * Validation: V-S2 (used to calibrate probabilities & tune hysteresis/dwell).
+  * Held-out Test: V-S3a (24,621 epochs, 2,462.0 s driving, 20 outage sweeps
+    from 2.0 s to 30.0 s).
+- Core Localization Comparison (Table 1):
+  * GNSS-Only:         ATE = 17.136 m | Max = 520.61 m  | >5m Violations = 11.32%
+  * Pure DR:           ATE = 720.20 m | Max = 1610.99 m | >5m Violations = 98.39%
+  * Fixed HYBRID:      ATE = 0.426 m  | Max = 12.96 m   | >5m Violations = 2.35%
+  * Reactive Switching:ATE = 0.712 m  | Max = 21.26 m   | >5m Violations = 4.80%
+  * VYRA Adaptive:     ATE = 0.399 m  | Max = 12.74 m   | >5m Violations = 2.33%
+- Forecast Action Ranking (Table 4):
+  * XGBoost Top-1 Action Match = 95.43%, Pairwise Accuracy = 95.74%,
+    Mean Regret vs Oracle = 0.056 m.
+- Pre-outage Warning Lead Time:
+  * 3.65 s mean lead time (3.80 s median) on gradual signal degradation (Fig 8).
+- Statistical Significance (Table 7):
+  * VYRA vs GNSS-Only: Wilcoxon p = 2.00e-06 (Significant, Cohen's dz = 0.91).
+  * VYRA vs Pure DR:   Wilcoxon p = 2.00e-06 (Significant, Cohen's dz = 1.38).
+- Note on Switching Stability in Table 1:
+  * After Phase X.6 tuning on V-S2, VYRA Adaptive achieved 67 handovers, 40.3%
+    chattering rate, 16 unnecessary handovers, and 36.12 s mean dwell time
+    (reduced from 62.26% chattering / 53 unnecessary handovers pre-tuning).
+
+================================================================================
+7. LIVE VS. RECORDED FUNCTIONALITY (BE 100% HONEST)
+================================================================================
+- Research Replay Dashboard (#prototype) & Live Navigation Tabs (#live-navigation):
+  Use recorded held-out IO-VNBD trajectory V-S3a (`results/processed/
+  v_s3a_playback_cache.parquet`) plus dynamic software-injected GNSS outages
+  using the actual VYRA adaptive cost policy (`policy/adaptive.py`). Outages here
+  are software-simulated dropouts, NOT physical RF jamming.
+- TRY-LIVE (#try-live and /try-live/mobile):
+  Uses REAL live smartphone browser GPS (`navigator.geolocation`) + ~5 Hz
+  accelerometer/gyroscope (`DeviceMotionEvent` / `DeviceOrientationEvent`).
+  It genuinely detects real GPS staleness (>2.5 s delayed, >6.0 s lost), motion
+  activity (`STATIONARY`/`IN_MOTION`/`WALKING`), and executes VYRA's adaptive
+  cost decision (`HYBRID` vs `DR`).
+  HOWEVER: Browser MEMS sensors at ~5 Hz do NOT run the offline CAN-bus EKF or
+  trained 37-feature XGBoost regressor live on phone telemetry; during indoor GPS
+  loss on TRY-LIVE, the map holds the last valid GPS coordinate until GPS fixes
+  recover. Also, browser geolocation fuses GPS + Wi-Fi + cellular towers, so
+  reported accuracy is not pure raw satellite-only precision.
+
+================================================================================
+8. REAL-WORLD APPLICATIONS, LIMITATIONS & FUTURE SCOPE
+================================================================================
+- Applications: Urban autonomous/ADAS navigation, delivery robots, fleet
+  telematics through tunnels/bridges, underground parking transition tracking.
+- Limitations: Evaluated on a single held-out road trip (V-S3a); outages are
+  software-simulated; browser TRY-LIVE lacks wheel-encoder CAN odometry and runs
+  cost-policy switching rather than high-rate INS integration; Table 1 chattering
+  rate remains 40.3% across boundary transitions.
+- Future Scope: Multi-city held-out drive validation, tight GNSS pseudorange/
+  Doppler coupling, 100 Hz native mobile IMU dead reckoning via WebAssembly/native
+  app, and LiDAR/visual odometry integration for long tunnels.
+
+================================================================================
+9. 40 IMPORTANT EXTERNAL VIVA QUESTIONS & SHORT ANSWERS
+================================================================================
+Q1. What does VYRA stand for / what is its goal?
+A1. VYRA is a forecast-driven adaptive navigation-mode selector that predicts
+    short-horizon errors for GNSS, HYBRID EKF, and Dead Reckoning (3.0 s ahead)
+    and switches before localization error breaks the 5 m safety limit.
+
+Q2. Why not use GPS (GNSS) alone?
+A2. In tunnels, bridges, and dense buildings, GNSS drops or produces large
+    multipath jumps - averaging 17.14 m ATE and spiking to 520.61 m on V-S3a.
+
+Q3. Why not use Dead Reckoning (DR) alone?
+A3. DR integrates wheel speed and gyroscope yaw without absolute fixes, so tiny
+    sensor biases cause unbounded quadratic drift (720.20 m ATE over 41 minutes).
+
+Q4. Why isn't Fixed HYBRID EKF enough by itself?
+A4. Fixed HYBRID is strong (0.426 m ATE) under normal Gaussian noise, but under
+    severe sudden outliers or outages, corrupted GNSS updates can shock the
+    filter unless degraded/lost GNSS is proactively bypassed (VYRA: 0.399 m ATE).
+
+Q5. What is the core difference between Reactive Switching and VYRA?
+A5. Reactive switching waits until signal quality has already failed (ATE 0.712 m,
+    peak 21.26 m). VYRA forecasts error 3.0 s ahead and switches preemptively
+    (ATE 0.399 m, 44.0% lower).
+
+Q6. What dataset did you use and why?
+A6. The IO-VNBD real vehicular dataset with smartphone IMU, CAN wheel speed,
+    GNSS diagnostics, and RTK ground-truth coordinates at 10 Hz.
+
+Q7. How did you prevent data leakage during ML training?
+A7. By splitting strictly across separate driving trips (V-S1 train, V-S2 val,
+    V-S3a test), using backward-looking causal windows only, and fitting scalers
+    only on V-S1 (verified by 7 automated leakage tests).
+
+Q8. Which ML models are used and where?
+A8. XGBoost classifier (Platt-calibrated) predicts GNSS degradation risk, and
+    action-conditioned XGBoost regressor forecasts 3.0 s error for GNSS, HYBRID,
+    and DR candidate actions.
+
+Q9. Why XGBoost instead of LSTM or Transformer?
+A9. Tabular sensor features + one-hot candidate actions work accurately with
+    XGBoost (95.43% Top-1 action match), fast CPU inference, no GPU dependency,
+    and clear feature importance without overfitting small trajectory splits.
+
+Q10. What does "action-conditioned forecasting" mean?
+A10. Instead of predicting one generic error, the model takes the current sensor
+     state PLUS candidate action (GNSS, HYBRID, or DR) as input to predict the
+     counterfactual error of taking each mode over the next 3.0 s.
+
+Q11. How many features does the XGBoost forecast model take?
+A11. 37 features combining vehicle kinematics, GNSS quality/diagnostic history,
+     3-class action one-hot encoding, and action-by-horizon interactions.
+
+Q12. How do you know your model actually uses the action input?
+A12. In feature importance analysis, DR action and action-horizon interaction
+     drive >60% of splits, and unit test `test_action_conditioning_pathway_and_sensitivity`
+     verifies distinct predictions for identical states across actions.
+
+Q13. What states are inside your Extended Kalman Filter (EKF)?
+A13. 6 states: East position, North position, East velocity, North velocity,
+     heading yaw angle, and gyroscope bias.
+
+Q14. What coordinate frame does the EKF run in?
+A14. Local East-North-Up (ENU) tangent plane in meters, transformed from WGS84
+     geodetic lat/lon via Bowring's closed-form equations (< 0.1 mm roundtrip).
+
+Q15. How does the EKF protect itself against noisy GPS updates?
+A15. It uses adaptive measurement covariance R_k(Q_t), Chi-square Normalized
+     Innovation Squared (NIS) gating, and numerically stable Joseph-form updates.
+
+Q16. What is DR Survivability (T_surv)?
+A16. The predicted maximum duration (in seconds) that Dead Reckoning can run
+     without GPS before its 1-sigma drift uncertainty exceeds the 5.0 m threshold,
+     computed analytically from a bi-quadratic Lyapunov variance equation.
+
+Q17. How does VYRA's cost function J(A) choose a navigation mode?
+A17. It computes total cost = predicted error + safety violation risk + switching
+     penalty + DR survivability penalty, and picks the minimum-cost mode.
+
+Q18. What happens in the cost function if GPS is completely lost?
+A18. Physical sensor gating sets J(GNSS) = infinity so the policy can never pick
+     a dead GNSS receiver over Dead Reckoning during long outages.
+
+Q19. What is chattering and how do you reduce it?
+A19. Chattering is rapid back-and-forth mode flipping near cost boundaries. We
+     reduce it using a 1.5 m hysteresis margin and minimum dwell time (3.0 s in
+     policy config; tuning on V-S2 cut unnecessary handovers from 53 to 16).
+
+Q20. What was your ATE vs Fixed HYBRID and Reactive Switching?
+A20. VYRA Adaptive achieved 0.3986 m (0.399 m), vs 0.426 m for Fixed HYBRID
+     and 0.7123 m for Reactive Switching on V-S3a.
+
+Q21. What is ATE vs RTE vs RMSE?
+A21. ATE (Average Trajectory Error) is mean Euclidean horizontal error across all
+     epochs; RTE measures relative drift over fixed intervals; RMSE weights
+     larger outlier spikes more heavily (1.396 m for VYRA vs 2.497 m Reactive).
+
+Q22. How early does VYRA warn before gradual GNSS failure?
+A22. 3.65 seconds mean warning lead time (3.80 s median) on gradual degradation
+     events (`fig08_warning_lead_time_distribution.png`).
+
+Q23. Are your improvements statistically significant?
+A23. Yes - Wilcoxon signed-rank tests (Table 7, N=20 sweeps) show p = 2.00e-06
+     against GNSS-Only and Pure DR (large effect sizes dz = 0.91 and 1.38).
+
+Q24. Is Fixed HYBRID statistically beaten on every individual sweep?
+A24. Honestly, no - under pure synthetic long outages without non-Gaussian jumps,
+     Fixed HYBRID maintains 1.27 m mean outage ATE vs VYRA 2.04 m across the 20
+     sweeps (Table 7), whereas over the full 41-minute V-S3a drive VYRA leads
+     at 0.399 m vs 0.426 m.
+
+Q25. Why use a Parquet cache in the Research Replay Dashboard?
+A25. Precomputing all 24,621 epochs of V-S3a into a 3.64 MB Parquet buffer lets
+     FastAPI stream 10 Hz telemetry with <0.01 ms index lookups cleanly.
+
+Q26. Does Research Replay fabricate data when the backend is offline?
+A26. No - when offline, the frontend uses pre-sampled checkpoints extracted from
+     the same real V-S3a evaluation cache and explicitly marks offline fallback.
+
+Q27. Are the outages in Research Replay real RF jamming?
+A27. No - they are software-simulated GNSS dropouts applied strictly after causal
+     feature extraction, which is explicitly disclosed in the dashboard UI.
+
+Q28. How does TRY-LIVE connect a smartphone to the laptop?
+A28. The desktop creates a unique session ID (SES-XXXXXX) and QR code; scanning it
+     opens a mobile web sensor page that streams browser GPS and IMU data over
+     WebSockets (with HTTPS/REST fallback) to the backend, relaying live to desktop.
+
+Q29. Does TRY-LIVE require installing an Android APK?
+A29. No - it runs in any standard mobile browser (Chrome/Safari) over HTTPS or
+     local Wi-Fi with user-granted Location and Motion permissions.
+
+Q30. Why did local Wi-Fi QR links need HTTPS flags on Chrome?
+A30. Mobile browsers restrict `navigator.geolocation` and `DeviceMotionEvent` to
+     Secure Contexts (`https://` or `localhost`). On cloud Vercel HTTPS it works
+     directly; on plain local HTTP LAN IPs Chrome requires the insecure-origin flag.
+
+Q31. Does TRY-LIVE run the trained 37-feature XGBoost model on the phone?
+A31. No - TRY-LIVE executes VYRA's adaptive mode-cost equation J(A), GPS age
+     staleness checks (>2.5 s / >6.0 s), and accelerometer variance activity
+     detection (`WALKING`/`IN_MOTION`/`STATIONARY`) live in `try_live_service.py`.
+
+Q32. What happens on TRY-LIVE when you cover the phone or step indoors?
+A32. If no new GPS fix arrives for >2.5 s it warns `UPDATE_DELAYED`, after >6.0 s
+     it switches to `UNAVAILABLE` and flips active mode from `HYBRID` to `DR`,
+     logging the event and cost breakdown in the Live Decision Timeline.
+
+Q33. Why can't TRY-LIVE keep moving the map pin accurately in a long indoor room?
+A33. Browser MEMS sensors lack wheel-speed CAN odometry and are throttled to ~5 Hz,
+     so integrating position purely from browser acceleration drifts rapidly;
+     honestly holding the last valid fix avoids fake fabricated positions.
+
+Q34. Why did you choose Leaflet + OpenStreetMap instead of Google Maps?
+A34. Leaflet + OSM/Esri tiles require zero API keys, zero credit card billing,
+     and work cleanly across both local and deployed environments.
+
+Q35. What happens if a stationary phone is left on the table in TRY-LIVE?
+A35. The marker remains stationary and accelerometer variance classifies it as
+     `STATIONARY`; zero artificial movement or simulated jitter is added.
+
+Q36. How do you ensure one user's phone location doesn't leak to another user?
+A36. Each session has an unpredictable cryptographic ID (`SES-` + random hex),
+     telemetry stays strictly in RAM on a bounded session table (max 5 sessions
+     retained, older flushed, deletable via UI/DELETE endpoint), never written to disk.
+
+Q37. What happens if the laptop reloads during a TRY-LIVE demo?
+A37. The active session ID is persisted in browser storage and verified against the
+     backend, reconnecting and restoring the breadcrumb trail without re-scanning.
+
+Q38. What is the Intelligence Core tab for?
+A38. It provides fault-injection stress tests, step-by-step cost-decision inspection
+     per epoch, and a Deterministic Replay verifier proving bitwise reproducibility
+     across repeated runs.
+
+Q39. How did you verify software quality before this viva?
+A39. 142 automated `pytest` tests pass across every algorithm and API route, Vite
+     production build succeeds cleanly, and Playwright automated browser tests pass
+     across 13 desktop, tablet, and phone viewports plus the full click journey.
+
+Q40. What are the biggest limitations and next steps?
+A40. Single held-out route (`V-S3a`), software-simulated outages, and 40.3% residual
+     handover chattering. Future work includes multi-city datasets, native 100 Hz
+     IMU integration, and tighter tightly-coupled pseudorange GNSS fusion.
+================================================================================

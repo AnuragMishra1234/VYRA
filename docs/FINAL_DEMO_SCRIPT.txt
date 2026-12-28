@@ -1,0 +1,119 @@
+VYRA - 4-MINUTE EXTERNAL EXAMINATION DEMONSTRATION SCRIPT
+================================================================================
+Target Resolution: 1366x768 or 1920x1080 Projector Display
+Local Demo URL: http://localhost:8010 (Note: using 8010 to avoid local port 8000 conflict; Backup/Cloud: https://vyra-tau.vercel.app)
+
+--------------------------------------------------------------------------------
+PRE-DEMO CHECKLIST (2 MINUTES BEFORE EXAMINERS ENTER)
+--------------------------------------------------------------------------------
+1. Confirm backend + built frontend are running locally at http://localhost:8010
+   (`python -m uvicorn backend.main:app --host 0.0.0.0 --port 8010`).
+2. Keep TWO browser tabs ready:
+   - Tab 1: http://localhost:8010 (Overview Landing Page)
+   - Tab 2 (Optional Phone Pairing): Same Wi-Fi or hotspot ready; if testing
+     TRY-LIVE over local HTTP Wi-Fi, verify Chrome flag
+     `chrome://flags/#unsafely-treat-insecure-origin-as-secure` already includes
+     `http://<YOUR-LAN-IP>:8010`, OR use Vercel HTTPS if Render is awake.
+3. Maximize browser window (press F11 on classroom projector if helpful).
+
+--------------------------------------------------------------------------------
+STEP 1: OPENING & PROBLEM STATEMENT (0:00 - 0:45)
+--------------------------------------------------------------------------------
+[WHERE] Overview Page (`http://localhost:8010`)
+[ACTION]
+- Point to the VYRA logo, headline ("Forecast the failure. Choose the safer
+  navigation mode."), and the right-hand autonomous vehicle graphic + Nav State HUD.
+- Click `Sim Evolution` buttons: `NORMAL` -> `DEGRADED` -> `BRANCHING` -> `DECISION`.
+
+[WHAT TO SAY]
+- "VYRA predicts how GNSS, HYBRID EKF, and Dead Reckoning will behave over the
+  next 3 seconds, then switches to the safest mode BEFORE localization breaks
+  our 5-meter safety threshold."
+- Point out the 4 hero metrics:
+  * `0.399 m` ATE (-97.7% vs GNSS-only 17.14 m, -44.0% vs Reactive 0.712 m)
+  * `3.65 s` Mean Warning Lead Time before signal loss
+  * `95.43%` Top-1 Action Match by XGBoost (0.056 m regret vs oracle)
+- Scroll briefly to `Interactive Simulator` (#simulator) and adjust slider or click
+  a preset, then click `LIVE PROTOTYPE` in the top navbar.
+
+--------------------------------------------------------------------------------
+STEP 2: RESEARCH REPLAY DASHBOARD (0:45 - 2:00)
+--------------------------------------------------------------------------------
+[WHERE] Live Prototype / Research Replay (`http://localhost:8010/#prototype`)
+[ACTION]
+1. Click `PLAY`, set speed to `2x` or `5x`, let the vehicle move along the Coventry
+   V-S3a road map.
+2. On the map overlay, toggle `Raw GNSS Fix` and `Pure Inertial DR` layers ON
+   alongside `Ground Truth`, `VYRA Adaptive`, and `Fixed HYBRID`.
+3. Click `PAUSE` to freeze all charts, map marker, and candidate forecast cards
+   at one exact epoch.
+4. Click `Research Tables` in the header to show Table 1 & Table 2, then close
+   with `Close` (`Esc`).
+
+[WHAT TO SAY]
+- "This replays our held-out real test trip V-S3a: 24,621 epochs (41 minutes) at
+  10 Hz from the IO-VNBD dataset, clearly labeled as recorded evaluation data."
+- "On the right, Action-Conditioned Risk Forecasting shows the predicted 3.0 s
+  future error of all 3 modes side by side, along with the 5 m safety margin."
+- "When we pause, the map marker, Plotly tracking error graph, and forecast
+  cards all stay locked on the exact same timestamp."
+
+--------------------------------------------------------------------------------
+STEP 3: LIVE GPS LOSS DEMO (2:00 - 3:00)
+--------------------------------------------------------------------------------
+[WHERE] Click `LIVE NAVIGATION` in the header (`#live-navigation` -> `Live GPS Loss Demo`)
+[ACTION]
+1. Click `START DEMO` so the vehicle begins driving on the dual-path road canvas.
+2. After 2-3 seconds, click `SIMULATE GPS LOSS` (red button).
+3. Observe the red `GPS SIGNAL LOST` warning banner (`Outage Remaining: 10.0s`),
+   the frozen red GPS-Only marker, and VYRA switching to `Movement-Based Navigation`
+   (or toggle `Using Technical Terms` to show `Dead Reckoning (Inertial)`).
+4. Click `PAUSE` briefly to point out the contrast cards below, then `RESET DEMO`.
+
+[WHAT TO SAY]
+- "Here an examiner can visually compare GPS-Only vs VYRA during a 10-second
+  software-simulated signal blackout: standard GPS freezes at the tunnel entry
+  point, whereas VYRA detects the outage risk and tracks continuously via Dead
+  Reckoning."
+
+--------------------------------------------------------------------------------
+STEP 4: TRY-LIVE SMARTPHONE SENSOR DEMO (3:00 - 4:00)
+--------------------------------------------------------------------------------
+[WHERE] Click `TRY-LIVE` in the navbar (`#try-live`)
+[ACTION]
+1. Show `SESSION: SES-XXXXXX` and the QR code.
+2. Scan the QR code with your Android phone on the same Wi-Fi (or open the phone
+   tab if testing locally), wait for desktop header to flip to `PHONE PAIRED`,
+   and tap `START LIVE TRACKING` on the phone.
+3. Walk a few steps (or tilt/shake the phone) to show live accel X/Y/Z values,
+   `WALKING` activity detection, packet rate (Hz), and live map pin/coords.
+4. Click `Simulate GPS Outage` (or `Simulate Outage` / step indoors) to show the
+   mode switch `HYBRID -> DR` in the Live Decision Timeline, then click `Refresh Location`.
+5. Tap `STOP SESSION` when done.
+
+[WHAT TO SAY & HONEST HANDLING OF INDOOR/NETWORK LIMITS]
+- If indoor classroom GPS accuracy is weak (e.g. `±30m` or `GPS UNAVAILABLE`):
+  "Because we are inside a concrete building, satellite visibility is weak, which
+   naturally triggers VYRA's `WEAK` or `UNAVAILABLE` detection and switches active
+   mode to DR. Notice we never fake coordinates - when stationary, the pin stays
+   still, and TRY-LIVE runs live mode-cost switching on real browser sensors
+   rather than the offline CAN-bus research filter."
+- If Wi-Fi/internet is unavailable or phone GPS is blocked:
+  **BACKUP PROCEDURE:** Immediately run the local demo without internet needed
+  for telemetry: click `Open Phone Tab` on the same laptop or use Chrome tab with
+  saved/simulated geolocation, OR transition smoothly back to `Live GPS Loss Demo`
+  and `Intelligence Core -> Deterministic Replay` ("Our offline Research Replay
+  and Fault Injection suites use our local 3.64 MB Parquet engine on localhost:8010,
+  so zero internet connection is needed to verify all EKF/XGBoost results.").
+
+--------------------------------------------------------------------------------
+STEP 5: CONCLUSION (4:00 - 4:15)
+--------------------------------------------------------------------------------
+[ACTION] Return to Overview (`http://localhost:8010`) via the top-left VYRA logo.
+[WHAT TO SAY]
+- "To summarize, VYRA bridges proactive machine learning error forecasting with
+  classical EKF sensor fusion and analytical DR survivability - achieving
+  0.399 m ATE on real driving data, verified by 142 automated tests, deterministic
+  replay checks, and a live smartphone sensor demonstration. Thank you, we are
+  ready for questions."
+================================================================================
