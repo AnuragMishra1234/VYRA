@@ -4,7 +4,7 @@
  * and IO-VNBD validated publication metrics.
  */
 
-import { FALLBACK_CHECKPOINTS, FALLBACK_MASTER_RESULTS } from './fallbackData';
+import { FALLBACK_CHECKPOINTS, FALLBACK_MASTER_RESULTS, getFallbackTelemetry } from './fallbackData';
 
 /**
  * Generate a realistic, continuous telemetry slice for the Live Outage Simulator.
@@ -21,12 +21,7 @@ export function getFallbackSimulationSlice(startIndex = 0, count = 100, outageSt
     const idx = clampedStart + i;
     if (idx >= total) break;
 
-    const ratio = idx / (total - 1);
-    const cpIndex = Math.min(
-      FALLBACK_CHECKPOINTS.length - 1,
-      Math.round(ratio * (FALLBACK_CHECKPOINTS.length - 1))
-    );
-    const base = FALLBACK_CHECKPOINTS[cpIndex];
+    const base = getFallbackTelemetry(idx);
 
     const isCustomOutage = outageEnd !== null && outageStart !== null && idx >= outageStart && idx < outageEnd;
     const outageProgress = isCustomOutage ? (idx - outageStart) * 0.1 : 0;
@@ -80,6 +75,7 @@ export function getFallbackSimulationSlice(startIndex = 0, count = 100, outageSt
     start_index: clampedStart,
     count: epochs.length,
     epochs,
+    is_fallback: true,
   };
 }
 

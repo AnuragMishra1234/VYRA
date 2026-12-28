@@ -6527,8 +6527,15 @@ export const FALLBACK_INITIAL_STATE = {
   telemetry: FALLBACK_CHECKPOINTS[0],
 };
 
+const lerp = (a, b, t) => a + (b - a) * t;
+const lerpCoord = (c0, c1, t) =>
+  c0 && c1
+    ? { lat: lerp(c0.lat, c1.lat, t), lon: lerp(c0.lon, c1.lon, t) }
+    : c0 || c1;
+
 /**
- * Returns authentic telemetry corresponding to index in V-S3a.
+ * Returns authentic telemetry corresponding to index in V-S3a, smoothly
+ * interpolated between adjacent ground-truth checkpoints.
  */
 export function getFallbackTelemetry(index = 0) {
   if (!FALLBACK_CHECKPOINTS || FALLBACK_CHECKPOINTS.length === 0) {
@@ -6537,14 +6544,26 @@ export function getFallbackTelemetry(index = 0) {
   const total = 24621;
   const clampedIdx = Math.max(0, Math.min(total - 1, index));
   const ratio = clampedIdx / (total - 1);
-  const cpIndex = Math.min(
-    FALLBACK_CHECKPOINTS.length - 1,
-    Math.round(ratio * (FALLBACK_CHECKPOINTS.length - 1))
-  );
-  const cp = FALLBACK_CHECKPOINTS[cpIndex];
+  const exactPos = ratio * (FALLBACK_CHECKPOINTS.length - 1);
+  const lo = Math.floor(exactPos);
+  const hi = Math.min(FALLBACK_CHECKPOINTS.length - 1, lo + 1);
+  const t = exactPos - lo;
+
+  const cp0 = FALLBACK_CHECKPOINTS[lo];
+  const cp1 = FALLBACK_CHECKPOINTS[hi];
+  const base = t >= 0.5 ? cp1 : cp0;
+
   return {
-    ...cp,
+    ...base,
     index: clampedIdx,
     relative_time_s: parseFloat((clampedIdx * 0.1).toFixed(1)),
+    current_error_m: Number(lerp(cp0.current_error_m ?? 0, cp1.current_error_m ?? 0, t).toFixed(4)),
+    dr_uncertainty_std_m: Number(lerp(cp0.dr_uncertainty_std_m ?? 0.5, cp1.dr_uncertainty_std_m ?? 0.5, t).toFixed(4)),
+    dr_survivability_s: Number(lerp(cp0.dr_survivability_s ?? 10, cp1.dr_survivability_s ?? 10, t).toFixed(2)),
+    gt_coord: lerpCoord(cp0.gt_coord, cp1.gt_coord, t),
+    gnss_coord: lerpCoord(cp0.gnss_coord, cp1.gnss_coord, t),
+    vyra_coord: lerpCoord(cp0.vyra_coord, cp1.vyra_coord, t),
+    hybrid_coord: lerpCoord(cp0.hybrid_coord, cp1.hybrid_coord, t),
+    dr_coord: lerpCoord(cp0.dr_coord, cp1.dr_coord, t),
   };
 }

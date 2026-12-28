@@ -324,7 +324,7 @@ export default function TrajectoryMapCanvas({
         </div>
       </div>
 
-      {/* Coordinates HUD (Bottom Left) */}
+      {/* Coordinates & Instantaneous Speed HUD (Bottom Left) */}
       <div className="absolute bottom-4 left-4 z-10 bg-slate-900/90 backdrop-blur-md border border-slate-800 rounded-xl px-3 py-2 text-[11px] font-mono text-slate-300 space-y-0.5 hidden sm:block">
         <div>
           Lat:{' '}
@@ -338,6 +338,27 @@ export default function TrajectoryMapCanvas({
             {(telemetry?.vyra_coord?.lon || telemetry?.gt_coord?.lon || -1.481777).toFixed(6)}°
           </span>
         </div>
+        {(() => {
+          if (!history || history.length < 2) return null;
+          const a = history[history.length - 2];
+          const b = history[history.length - 1];
+          const c0 = a?.vyra_coord || a?.gt_coord;
+          const c1 = b?.vyra_coord || b?.gt_coord;
+          const dt = Math.max(0.1, Math.abs((b?.relative_time_s ?? 0) - (a?.relative_time_s ?? 0)));
+          if (!c0 || !c1) return null;
+          const dLat = (c1.lat - c0.lat) * 111320.0;
+          const dLon = (c1.lon - c0.lon) * 111320.0 * Math.cos((c1.lat * Math.PI) / 180);
+          const speedMps = Math.sqrt(dLat * dLat + dLon * dLon) / dt;
+          const isStopped = speedMps < 0.35;
+          return (
+            <div className="pt-0.5 border-t border-slate-800/80 text-[10px]">
+              Speed:{' '}
+              <span className={isStopped ? 'text-amber-300 font-semibold' : 'text-emerald-300'}>
+                {speedMps.toFixed(1)} m/s{isStopped ? ' (Traffic Stop)' : ''}
+              </span>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Zoom / Pan Controls (Bottom Right) */}

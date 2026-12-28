@@ -233,7 +233,7 @@ export async function fetchSimulationSlice(startIndex = 0, count = 100, outageSt
     url += `&injected_outage_start=${outageStart}&injected_outage_duration_s=${outageDuration}`;
   }
   try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(4000) });
+    const res = await fetch(url, { signal: AbortSignal.timeout(8000) });
     if (!res.ok) throw new Error(`Fetch simulation slice failed: ${res.statusText}`);
     return await res.json();
   } catch (err) {
