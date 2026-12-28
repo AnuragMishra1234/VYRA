@@ -35,10 +35,28 @@ export default function App() {
   const [isConnected, setIsConnected] = useState(false);
   const [isResearchModalOpen, setIsResearchModalOpen] = useState(false);
   const [apiError, setApiError] = useState(null);
+  const [streamStalled, setStreamStalled] = useState(false);
 
   const wsRef = useRef(null);
   const desiredStatusRef = useRef(null);
   const desiredStatusTimerRef = useRef(null);
+  const isConnectedRef = useRef(false);
+  const statusRef = useRef('paused');
+  const currentIndexRef = useRef(0);
+  const speedMultiplierRef = useRef(1.0);
+  const totalEpochsRef = useRef(24621);
+  const hasUserInteractedRef = useRef(false);
+  const hasConnectedOnceRef = useRef(false);
+  const awaitingReconnectSyncRef = useRef(false);
+  const lastStreamProgressAtRef = useRef(Date.now());
+  const streamStalledRef = useRef(false);
+
+  statusRef.current = status;
+  currentIndexRef.current = currentIndex;
+  speedMultiplierRef.current = speedMultiplier;
+  totalEpochsRef.current = totalEpochs;
+  isConnectedRef.current = isConnected;
+  streamStalledRef.current = streamStalled;
 
   const setPendingDesiredStatus = (nextStatus) => {
     desiredStatusRef.current = nextStatus;
@@ -47,6 +65,16 @@ export default function App() {
       desiredStatusRef.current = null;
       desiredStatusTimerRef.current = null;
     }, 2500);
+  };
+
+  const dispatchPlaybackAction = async (action, targetIndex = null, speed = null) => {
+    if (wsRef.current?.isOpen()) {
+      const wsPayload = { action };
+      if (targetIndex !== null) wsPayload.target_index = targetIndex;
+      if (speed !== null) wsPayload.speed_multiplier = speed;
+      wsRef.current.send(wsPayload);
+    }
+    return sendPlaybackControl(action, targetIndex, speed);
   };
 
   // Sync hash with view state in both directions
@@ -81,7 +109,7 @@ export default function App() {
         setApiError(null);
         // 1. Initial State
         const state = await fetchPlaybackState();
-        if (state) {
+        if (state && !hasUserInteractedRef.current) {
           setStatus(state.status || 'paused');
           setCurrentIndex(state.current_index || 0);
           setTotalEpochs(state.total_epochs || 24621);
@@ -107,6 +135,26 @@ export default function App() {
     // 3. Connect WebSocket for 10 Hz Telemetry Stream
     const ws = createPlaybackWebSocket(
       (data) => {
+        if (awaitingReconnectSyncRef.current && hasUserInteractedRef.current) {
+          awaitingReconnectSyncRef.current = false;
+          const backendIdx = data.current_index ?? 0;
+          const clientIdx = currentIndexRef.current;
+          const clientPlaying = statusRef.current === 'playing';
+          const outOfSync =
+            (clientPlaying && data.status !== 'playing') ||
+            (clientIdx > 0 && Math.abs(backendIdx - clientIdx) > 25);
+          if (outOfSync) {
+            if (clientPlaying) {
+              setPendingDesiredStatus('playing');
+              lastStreamProgressAtRef.current = Date.now();
+              dispatchPlaybackAction('play', clientIdx, speedMultiplierRef.current);
+            } else if (clientIdx > 0) {
+              dispatchPlaybackAction('seek', clientIdx, speedMultiplierRef.current);
+            }
+            return;
+          }
+        }
+
         if (data.status) {
           const pending = desiredStatusRef.current;
           if (pending && data.status !== pending) {
@@ -122,7 +170,13 @@ export default function App() {
           }
           setStatus(data.status);
         }
-        if (data.current_index !== undefined) setCurrentIndex(data.current_index);
+        if (data.current_index !== undefined) {
+          if (data.current_index !== currentIndexRef.current) {
+            lastStreamProgressAtRef.current = Date.now();
+            if (streamStalledRef.current) setStreamStalled(false);
+          }
+          setCurrentIndex(data.current_index);
+        }
         if (data.total_epochs !== undefined) setTotalEpochs(data.total_epochs);
         if (data.speed_multiplier !== undefined) setSpeedMultiplier(data.speed_multiplier);
         if (data.telemetry) {
@@ -132,10 +186,17 @@ export default function App() {
       },
       () => {
         setIsConnected(true);
+        isConnectedRef.current = true;
         setApiError(null);
+        lastStreamProgressAtRef.current = Date.now();
+        if (hasConnectedOnceRef.current && hasUserInteractedRef.current) {
+          awaitingReconnectSyncRef.current = true;
+        }
+        hasConnectedOnceRef.current = true;
       },
       () => {
         setIsConnected(false);
+        isConnectedRef.current = false;
       },
       (err) => {
         // Suppress noisy logs
@@ -150,46 +211,100 @@ export default function App() {
     };
   }, []);
 
-  // Standalone offline replay ticker when backend is not connected
+  // Watchdog: if playing over WebSocket and stream stalls >2.2s, re-kick backend and fall back seamlessly after >3.2s
   useEffect(() => {
-    if (isConnected || status !== 'playing') return;
+    if (status !== 'playing' || !isConnected) return;
 
-    const intervalMs = Math.max(25, Math.round(100 / (speedMultiplier || 1.0)));
+    lastStreamProgressAtRef.current = Date.now();
+    let rekickedAt = 0;
+    const watchdog = setInterval(() => {
+      if (currentIndexRef.current >= totalEpochsRef.current - 1) return;
+      const idleMs = Date.now() - lastStreamProgressAtRef.current;
+      if (idleMs > 2200 && Date.now() - rekickedAt > 3000 && !streamStalledRef.current) {
+        rekickedAt = Date.now();
+        dispatchPlaybackAction('play', currentIndexRef.current, speedMultiplierRef.current);
+      }
+      if (idleMs > 3200 && !streamStalledRef.current) {
+        setStreamStalled(true);
+      }
+    }, 1000);
+
+    return () => clearInterval(watchdog);
+  }, [status, isConnected, totalEpochs]);
+
+  // Standalone offline / stall-recovery replay ticker when WS is disconnected or stalled
+  useEffect(() => {
+    if ((isConnected && !streamStalled) || status !== 'playing') return;
+
+    const speed = Math.max(0.1, Number(speedMultiplier) || 1.0);
+    const tickMs = Math.max(50, Math.min(200, Math.round(100 / speed)));
+    let epochAcc = 0;
+    let lastWall = performance.now();
+    let lastResyncWall = Date.now();
+
     const timer = setInterval(() => {
-      setCurrentIndex((prev) => {
-        const next = prev + 1;
-        if (next >= totalEpochs) {
-          setStatus('paused');
-          return prev;
-        }
-        const simTel = getFallbackTelemetry(next);
-        setTelemetry(simTel);
-        setHistory((h) => [...h.slice(-150), simTel]);
-        return next;
-      });
-    }, intervalMs);
+      const nowWall = performance.now();
+      const elapsedS = Math.min(0.5, Math.max(0.01, (nowWall - lastWall) / 1000));
+      lastWall = nowWall;
+
+      epochAcc += (elapsedS / 0.1) * speed;
+      const step = epochAcc >= 1 ? Math.max(1, Math.floor(epochAcc)) : 0;
+      if (step === 0) return;
+      epochAcc -= step;
+
+      const cur = currentIndexRef.current;
+      const next = Math.min(totalEpochsRef.current - 1, cur + step);
+      if (next <= cur) {
+        setStatus('paused');
+        return;
+      }
+
+      currentIndexRef.current = next;
+      const simTel = getFallbackTelemetry(next);
+      setCurrentIndex(next);
+      setTelemetry(simTel);
+      setHistory((h) => [...h.slice(-150), simTel]);
+
+      if (next >= totalEpochsRef.current - 1) {
+        setStatus('paused');
+      }
+
+      if (isConnectedRef.current && streamStalledRef.current && Date.now() - lastResyncWall > 5000) {
+        lastResyncWall = Date.now();
+        wsRef.current?.send({
+          action: 'play',
+          target_index: next,
+          speed_multiplier: speed,
+        });
+      }
+    }, tickMs);
 
     return () => clearInterval(timer);
-  }, [isConnected, status, speedMultiplier, totalEpochs]);
-
-  // Control Handlers (send over WebSocket immediately + REST fallback to prevent pause/play race)
-  const dispatchPlaybackAction = async (action, targetIndex = null, speed = null) => {
-    if (wsRef.current?.isOpen()) {
-      const wsPayload = { action };
-      if (targetIndex !== null) wsPayload.target_index = targetIndex;
-      if (speed !== null) wsPayload.speed_multiplier = speed;
-      wsRef.current.send(wsPayload);
-    }
-    return sendPlaybackControl(action, targetIndex, speed);
-  };
+  }, [isConnected, streamStalled, status, speedMultiplier, totalEpochs]);
 
   const handlePlay = async () => {
+    hasUserInteractedRef.current = true;
+    const atEnd = currentIndexRef.current >= totalEpochsRef.current - 1;
+    const targetIdx = atEnd ? 0 : streamStalledRef.current ? currentIndexRef.current : null;
+    if (atEnd) {
+      currentIndexRef.current = 0;
+      setCurrentIndex(0);
+    }
+    lastStreamProgressAtRef.current = Date.now();
+    if (streamStalledRef.current) setStreamStalled(false);
+
     setPendingDesiredStatus('playing');
     setStatus('playing');
     if (isConnected) {
       try {
-        const res = await dispatchPlaybackAction('play');
-        if (res?.status && !res.is_fallback) setStatus(res.status);
+        const res = await dispatchPlaybackAction('play', targetIdx, speedMultiplierRef.current);
+        if (
+          res?.status &&
+          !res.is_fallback &&
+          (desiredStatusRef.current === null || desiredStatusRef.current === res.status)
+        ) {
+          setStatus(res.status);
+        }
       } catch (err) {
         console.warn(err);
       }
@@ -197,12 +312,20 @@ export default function App() {
   };
 
   const handlePause = async () => {
+    hasUserInteractedRef.current = true;
     setPendingDesiredStatus('paused');
     setStatus('paused');
+    if (streamStalledRef.current) setStreamStalled(false);
     if (isConnected) {
       try {
         const res = await dispatchPlaybackAction('pause');
-        if (res?.status && !res.is_fallback) setStatus(res.status);
+        if (
+          res?.status &&
+          !res.is_fallback &&
+          (desiredStatusRef.current === null || desiredStatusRef.current === res.status)
+        ) {
+          setStatus(res.status);
+        }
       } catch (err) {
         console.warn(err);
       }
@@ -210,8 +333,10 @@ export default function App() {
   };
 
   const handleStepForward = async () => {
+    hasUserInteractedRef.current = true;
     setPendingDesiredStatus('paused');
     setStatus('paused');
+    if (streamStalledRef.current) setStreamStalled(false);
     if (!isConnected) {
       const next = Math.min(totalEpochs - 1, currentIndex + 1);
       setCurrentIndex(next);
@@ -233,8 +358,10 @@ export default function App() {
   };
 
   const handleStepBack = async () => {
+    hasUserInteractedRef.current = true;
     setPendingDesiredStatus('paused');
     setStatus('paused');
+    if (streamStalledRef.current) setStreamStalled(false);
     if (!isConnected) {
       const prevIdx = Math.max(0, currentIndex - 1);
       setCurrentIndex(prevIdx);
@@ -256,9 +383,12 @@ export default function App() {
   };
 
   const handleReset = async () => {
+    hasUserInteractedRef.current = true;
     setPendingDesiredStatus('paused');
     setStatus('paused');
     setCurrentIndex(0);
+    currentIndexRef.current = 0;
+    if (streamStalledRef.current) setStreamStalled(false);
     if (!isConnected) {
       const tel = getFallbackTelemetry(0);
       setTelemetry(tel);
@@ -278,12 +408,15 @@ export default function App() {
   };
 
   const handleSeek = async (idx) => {
+    hasUserInteractedRef.current = true;
     setCurrentIndex(idx);
-    if (!isConnected) {
+    currentIndexRef.current = idx;
+    lastStreamProgressAtRef.current = Date.now();
+    if (!isConnected || streamStalledRef.current) {
       const tel = getFallbackTelemetry(idx);
       setTelemetry(tel);
       setHistory((prev) => [...prev.slice(-150), tel]);
-      return;
+      if (!isConnected) return;
     }
     try {
       const res = await dispatchPlaybackAction('seek', idx);
@@ -298,10 +431,13 @@ export default function App() {
   };
 
   const handleSpeedChange = async (speed) => {
+    hasUserInteractedRef.current = true;
     setSpeedMultiplier(speed);
+    speedMultiplierRef.current = speed;
+    lastStreamProgressAtRef.current = Date.now();
     if (isConnected) {
       try {
-        await dispatchPlaybackAction(status === 'playing' ? 'play' : 'pause', null, speed);
+        await dispatchPlaybackAction(statusRef.current === 'playing' ? 'play' : 'pause', null, speed);
       } catch (err) {
         console.warn(err);
       }

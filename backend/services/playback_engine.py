@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import time
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set
 import numpy as np
@@ -47,6 +48,8 @@ class PlaybackEngine:
         # WebSocket management
         self.active_connections: Set[WebSocket] = set()
         self._playback_task: Optional[asyncio.Task] = None
+        self._loop_gen: int = 0
+        self._last_loop_tick: float = 0.0
         self._lock = asyncio.Lock()
 
         self._load_cache()
@@ -215,6 +218,10 @@ class PlaybackEngine:
                 self.speed_multiplier = float(speed)
 
             if action == "play":
+                if target_index is not None and self.total_epochs > 0:
+                    self.current_index = max(0, min(target_index, self.total_epochs - 1))
+                elif self.total_epochs > 0 and self.current_index >= self.total_epochs - 1:
+                    self.current_index = 0
                 self.status = "playing"
                 self._ensure_loop_running()
             elif action == "pause":
@@ -237,31 +244,64 @@ class PlaybackEngine:
         return self.get_state()
 
     def _ensure_loop_running(self) -> None:
-        """Ensure background playback streaming loop is active."""
+        """Ensure a healthy background playback streaming loop is active."""
+        stale = (
+            self._playback_task is not None
+            and not self._playback_task.done()
+            and self._last_loop_tick > 0.0
+            and (time.monotonic() - self._last_loop_tick) > 2.0
+        )
+        if stale and self._playback_task is not None:
+            logger.warning("Restarting stalled playback loop task")
+            self._playback_task.cancel()
+            self._playback_task = None
+
         if self._playback_task is None or self._playback_task.done():
-            self._playback_task = asyncio.create_task(self._playback_loop())
+            self._loop_gen += 1
+            self._last_loop_tick = time.monotonic()
+            self._playback_task = asyncio.create_task(self._playback_loop(self._loop_gen))
 
-    async def _playback_loop(self) -> None:
-        """Asynchronous playback ticker that broadcasts updates to WebSocket clients."""
+    async def _playback_loop(self, loop_gen: int) -> None:
+        """Asynchronous wall-clock paced playback ticker that broadcasts telemetry without stalling."""
+        epoch_acc = 0.0
+        last_wall = time.monotonic()
         try:
-            while self.status == "playing" and self.current_index < self.total_epochs - 1:
-                sleep_sec = max(0.01, self.base_dt / max(0.1, self.speed_multiplier))
-                await asyncio.sleep(sleep_sec)
+            while self.status == "playing" and self._loop_gen == loop_gen and self.current_index < self.total_epochs - 1:
+                speed = max(0.1, float(self.speed_multiplier or 1.0))
+                # Cap UI broadcast frequency at 20 Hz (50ms) so high speeds (5x/10x) stay smooth without flooding WS/Plotly
+                tick_dt = max(0.05, min(0.25, self.base_dt / speed))
+                await asyncio.sleep(tick_dt)
 
-                if self.status != "playing":
+                if self.status != "playing" or self._loop_gen != loop_gen:
                     break
 
-                self.current_index += 1
+                now = time.monotonic()
+                self._last_loop_tick = now
+                elapsed = min(0.5, max(0.01, now - last_wall))
+                last_wall = now
+
+                epoch_acc += (elapsed / self.base_dt) * speed
+                step_epochs = max(1, int(epoch_acc)) if epoch_acc >= 1.0 else 0
+                if step_epochs == 0:
+                    continue
+                epoch_acc -= step_epochs
+
+                self.current_index = min(self.total_epochs - 1, self.current_index + step_epochs)
                 state = self.get_state()
                 await self.broadcast(state.model_dump())
 
-            if self.current_index >= self.total_epochs - 1:
+            if self._loop_gen == loop_gen and self.current_index >= self.total_epochs - 1:
                 self.status = "paused"
                 await self.broadcast(self.get_state().model_dump())
         except asyncio.CancelledError:
             pass
         except Exception as ex:
             logger.error("Playback loop error: %s", ex)
+            if self._loop_gen == loop_gen and self.status == "playing":
+                self.status = "paused"
+        finally:
+            if self._loop_gen == loop_gen:
+                self._last_loop_tick = 0.0
 
     async def register_ws(self, websocket: WebSocket) -> None:
         """Register a connected WebSocket client and send initial telemetry."""
@@ -269,7 +309,10 @@ class PlaybackEngine:
         self.active_connections.add(websocket)
         logger.info("WebSocket connected. Active clients: %d", len(self.active_connections))
         initial_state = self.get_state().model_dump()
-        await websocket.send_text(json.dumps(initial_state))
+        try:
+            await asyncio.wait_for(websocket.send_text(json.dumps(initial_state)), timeout=2.0)
+        except Exception:
+            self.unregister_ws(websocket)
 
     def unregister_ws(self, websocket: WebSocket) -> None:
         """Unregister a disconnected WebSocket client."""
@@ -277,25 +320,28 @@ class PlaybackEngine:
             self.active_connections.remove(websocket)
             logger.info("WebSocket disconnected. Remaining clients: %d", len(self.active_connections))
 
+    async def _send_ws_safe(self, ws: WebSocket, message: str) -> bool:
+        """Send one WebSocket message with bounded timeout; returns True iff delivery succeeded."""
+        try:
+            if ws.client_state == WebSocketState.CONNECTED:
+                await asyncio.wait_for(ws.send_text(message), timeout=1.0)
+                return True
+            return False
+        except Exception:
+            return False
+
     async def broadcast(self, payload: Dict[str, Any]) -> None:
-        """Broadcast state payload to all active WebSocket connections."""
+        """Broadcast state payload concurrently across active WebSocket connections without stalling."""
         if not self.active_connections:
             return
 
         message = json.dumps(payload)
-        dead_connections: List[WebSocket] = []
+        sockets = list(self.active_connections)
+        results = await asyncio.gather(*(self._send_ws_safe(ws, message) for ws in sockets), return_exceptions=True)
 
-        for ws in list(self.active_connections):
-            try:
-                if ws.client_state == WebSocketState.CONNECTED:
-                    await ws.send_text(message)
-                else:
-                    dead_connections.append(ws)
-            except Exception:
-                dead_connections.append(ws)
-
-        for ws in dead_connections:
-            self.unregister_ws(ws)
+        for ws, ok in zip(sockets, results):
+            if ok is not True:
+                self.unregister_ws(ws)
 
 
 # Global singleton instance

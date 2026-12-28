@@ -141,6 +141,14 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
   let retryDelay = 2500;
   const maxRetryDelay = 15000;
   let retryTimer = null;
+  let pingTimer = null;
+
+  function clearPingTimer() {
+    if (pingTimer) {
+      clearInterval(pingTimer);
+      pingTimer = null;
+    }
+  }
 
   function connect() {
     if (isClosedIntentionally) return;
@@ -150,12 +158,23 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
 
       socket.onopen = () => {
         retryDelay = 2500;
+        clearPingTimer();
+        pingTimer = setInterval(() => {
+          if (socket && socket.readyState === WebSocket.OPEN) {
+            try {
+              socket.send(JSON.stringify({ action: 'ping' }));
+            } catch {
+              // ignore transient ping errors
+            }
+          }
+        }, 20000);
         if (onOpen) onOpen();
       };
 
       socket.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
+          if (data?.type === 'pong') return;
           if (onMessage) onMessage(data);
         } catch {
           // ignore parsing error
@@ -163,6 +182,7 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
       };
 
       socket.onclose = (event) => {
+        clearPingTimer();
         if (onClose) onClose(event);
         if (!isClosedIntentionally) {
           retryTimer = setTimeout(connect, retryDelay);
@@ -174,6 +194,7 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
         if (onError) onError(err);
       };
     } catch (err) {
+      clearPingTimer();
       if (onError) onError(err);
       if (!isClosedIntentionally) {
         retryTimer = setTimeout(connect, retryDelay);
@@ -195,6 +216,7 @@ export function createPlaybackWebSocket(onMessage, onOpen, onClose, onError) {
     isOpen: () => Boolean(socket && socket.readyState === WebSocket.OPEN),
     close: () => {
       isClosedIntentionally = true;
+      clearPingTimer();
       if (retryTimer) clearTimeout(retryTimer);
       if (socket) socket.close();
     },

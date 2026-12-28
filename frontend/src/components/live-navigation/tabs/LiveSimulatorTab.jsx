@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import TrajectoryMapCanvas from '../TrajectoryMapCanvas';
 import StatusExplanationPanel from '../StatusExplanationPanel';
-import { fetchSimulationSlice } from '../../../services/api';
+import { useSimulationBuffer } from '../useSimulationBuffer';
 
 export default function LiveSimulatorTab({
   globalTelemetry,
@@ -48,126 +48,155 @@ export default function LiveSimulatorTab({
 
   const prevModeRef = useRef('HYBRID');
   const currentIndexRef = useRef(1500);
-  const sliceCacheRef = useRef({ key: '', epochs: new Map() });
+  const outageStartRef = useRef(null);
+  const injectedOutageDurationRef = useRef(0);
 
   useEffect(() => {
     currentIndexRef.current = currentIndex;
   }, [currentIndex]);
 
-  // Simulation step timer (avoids nested setState calls inside another setState updater)
+  useEffect(() => {
+    outageStartRef.current = outageStartEpoch;
+  }, [outageStartEpoch]);
+
+  useEffect(() => {
+    injectedOutageDurationRef.current = injectedOutageDuration;
+  }, [injectedOutageDuration]);
+
+  const applyEpoch = (tel) => {
+    if (!tel) return;
+    setCurrentTel(tel);
+    setLocalHistory((prev) => {
+      const last = prev[prev.length - 1];
+      if (last && last.index === tel.index && last.is_outage === tel.is_outage) return prev;
+      return [...prev.slice(-180), tel];
+    });
+
+    if (tel.selected_mode !== prevModeRef.current) {
+      const newTransition = {
+        id: `${Date.now()}-${tel.index}`,
+        step: tel.index,
+        timestamp: formatTime(tel.relative_time_s),
+        from: prevModeRef.current,
+        to: tel.selected_mode,
+        reason: tel.decision_reason,
+      };
+      setTransitionHistory((th) => [newTransition, ...th.slice(0, 19)]);
+      prevModeRef.current = tel.selected_mode;
+
+      if (injectedOutageDurationRef.current > 0 && onRecordHistory) {
+        onRecordHistory({
+          scenario: `Outage Stress (${injectedOutageDurationRef.current}s)`,
+          outageDuration: injectedOutageDurationRef.current,
+          mode: tel.selected_mode,
+          error: tel.current_error_m,
+        });
+      }
+    }
+  };
+
+  const { preloadBaseline, requestEpoch, resetOutageCaches } = useSimulationBuffer(applyEpoch);
+
+  // Preload baseline 1470..1769 on mount so canvas vehicle and road move smoothly from start through outage recovery
+  useEffect(() => {
+    let isMounted = true;
+    async function initPreload() {
+      const epochs = await preloadBaseline(1470, 300);
+      if (isMounted && epochs.length > 0) {
+        const initSlice = epochs.slice(0, 31);
+        setLocalHistory(initSlice);
+        setCurrentTel(initSlice[initSlice.length - 1]);
+      }
+    }
+    initPreload();
+    return () => {
+      isMounted = false;
+    };
+  }, [preloadBaseline]);
+
+  // Continuous wall-clock paced simulator ticker (uses refs so outage injection/expiry never stalls playback)
   useEffect(() => {
     if (!isPlaying) return;
 
-    const intervalMs = Math.max(30, Math.round(100 / simSpeed));
-    const timer = setInterval(() => {
-      const nextIdx = currentIndexRef.current + 1;
-      if (nextIdx >= 24621) {
-        setIsPlaying(false);
-        return;
-      }
+    const speed = Math.max(0.5, Number(simSpeed) || 1.0);
+    const tickMs = Math.max(50, Math.min(200, Math.round(100 / speed)));
+    let epochAcc = 0;
+    let lastWall = performance.now();
 
+    const timer = setInterval(() => {
+      const now = performance.now();
+      const elapsedS = Math.min(0.4, Math.max(0.01, (now - lastWall) / 1000));
+      lastWall = now;
+
+      epochAcc += (elapsedS / 0.1) * speed;
+      const step = epochAcc >= 1 ? Math.max(1, Math.floor(epochAcc)) : 0;
+      if (step === 0) return;
+      epochAcc -= step;
+
+      const nextIdx = Math.min(24620, currentIndexRef.current + step);
       currentIndexRef.current = nextIdx;
       setCurrentIndex(nextIdx);
 
-      // Outage countdown
-      if (outageStartEpoch !== null && injectedOutageDuration > 0) {
-        const elapsedSec = (nextIdx - outageStartEpoch) * 0.1;
-        const rem = Math.max(0, injectedOutageDuration - elapsedSec);
+      // Outage countdown tracked in refs so timer stays uninterrupted across outage end
+      if (outageStartRef.current !== null && injectedOutageDurationRef.current > 0) {
+        const elapsedSec = (nextIdx - outageStartRef.current) * 0.1;
+        const rem = Math.max(0, injectedOutageDurationRef.current - elapsedSec);
         setOutageRemaining(rem);
         if (rem <= 0) {
+          outageStartRef.current = null;
+          injectedOutageDurationRef.current = 0;
           setOutageStartEpoch(null);
           setInjectedOutageDuration(0);
         }
       }
-    }, intervalMs);
+
+      if (nextIdx >= 24620) {
+        setIsPlaying(false);
+      }
+    }, tickMs);
 
     return () => clearInterval(timer);
-  }, [isPlaying, simSpeed, outageStartEpoch, injectedOutageDuration]);
+  }, [isPlaying, simSpeed]);
 
-  // Fetch telemetry slice with 60-epoch lookahead buffering
+  // Resolve telemetry via non-canceled buffered prefetcher
   useEffect(() => {
-    let isMounted = true;
-    const cacheKey = `${outageStartEpoch ?? 'none'}-${injectedOutageDuration}`;
-
-    const applyEpoch = (tel) => {
-      if (!isMounted || !tel) return;
-      setCurrentTel(tel);
-      setLocalHistory((prev) => {
-        const last = prev[prev.length - 1];
-        if (last && last.index === tel.index && last.is_outage === tel.is_outage) return prev;
-        return [...prev.slice(-180), tel];
-      });
-
-      if (tel.selected_mode !== prevModeRef.current) {
-        const newTransition = {
-          id: `${Date.now()}-${tel.index}`,
-          step: tel.index,
-          timestamp: formatTime(tel.relative_time_s),
-          from: prevModeRef.current,
-          to: tel.selected_mode,
-          reason: tel.decision_reason,
-        };
-        setTransitionHistory((th) => [newTransition, ...th.slice(0, 19)]);
-        prevModeRef.current = tel.selected_mode;
-
-        if (injectedOutageDuration > 0 && onRecordHistory) {
-          onRecordHistory({
-            scenario: `Outage Stress (${injectedOutageDuration}s)`,
-            outageDuration: injectedOutageDuration,
-            mode: tel.selected_mode,
-            error: tel.current_error_m,
-          });
-        }
-      }
-    };
-
-    async function loadTelemetry() {
-      if (sliceCacheRef.current.key !== cacheKey) {
-        sliceCacheRef.current = { key: cacheKey, epochs: new Map() };
-      }
-      const cached = sliceCacheRef.current.epochs.get(currentIndex);
-      if (cached) {
-        applyEpoch(cached);
-        return;
-      }
-
-      const slice = await fetchSimulationSlice(
-        currentIndex,
-        60,
-        outageStartEpoch,
-        injectedOutageDuration
-      );
-      if (!isMounted || !slice?.epochs || slice.epochs.length === 0) return;
-
-      if (sliceCacheRef.current.key === cacheKey) {
-        slice.epochs.forEach((ep) => sliceCacheRef.current.epochs.set(ep.index, ep));
-      }
-      applyEpoch(slice.epochs[0]);
-    }
-    loadTelemetry();
-    return () => {
-      isMounted = false;
-    };
-  }, [currentIndex, outageStartEpoch, injectedOutageDuration]);
+    requestEpoch(currentIndex, outageStartEpoch, injectedOutageDuration);
+  }, [currentIndex, outageStartEpoch, injectedOutageDuration, requestEpoch]);
 
   // Outage injection trigger
   const handleInjectOutage = (durationSeconds) => {
+    const startEp = currentIndexRef.current;
+    outageStartRef.current = startEp;
+    injectedOutageDurationRef.current = durationSeconds;
+    resetOutageCaches();
     setInjectedOutageDuration(durationSeconds);
-    setOutageStartEpoch(currentIndex);
+    setOutageStartEpoch(startEp);
     setOutageRemaining(durationSeconds);
     setIsPlaying(true);
   };
 
-  const handleReset = () => {
+  const handleReset = async () => {
     setIsPlaying(false);
     currentIndexRef.current = 1500;
     prevModeRef.current = 'HYBRID';
-    sliceCacheRef.current = { key: '', epochs: new Map() };
+    outageStartRef.current = null;
+    injectedOutageDurationRef.current = 0;
+    resetOutageCaches();
     setCurrentIndex(1500);
     setInjectedOutageDuration(0);
     setOutageStartEpoch(null);
     setOutageRemaining(0);
     setLocalHistory([]);
+    try {
+      const epochs = await preloadBaseline(1470, 300);
+      if (epochs.length > 0) {
+        const initSlice = epochs.slice(0, 31);
+        setLocalHistory(initSlice);
+        setCurrentTel(initSlice[initSlice.length - 1]);
+      }
+    } catch {
+      // ignore fallback error
+    }
   };
 
   const formatTime = (seconds) => {
@@ -294,7 +323,11 @@ export default function LiveSimulatorTab({
             min={0}
             max={24620}
             value={currentIndex}
-            onChange={(e) => setCurrentIndex(Number(e.target.value))}
+            onChange={(e) => {
+              const next = Number(e.target.value);
+              currentIndexRef.current = next;
+              setCurrentIndex(next);
+            }}
             className="w-full accent-blue-500 cursor-pointer h-1.5 bg-slate-800 rounded-lg"
           />
         </div>

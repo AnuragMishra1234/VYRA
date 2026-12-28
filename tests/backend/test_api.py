@@ -128,3 +128,26 @@ def test_logo_endpoint():
     assert response.status_code == 200
     assert response.headers["content-type"] == "image/png"
     assert len(response.content) > 10000
+
+
+@pytest.mark.asyncio
+async def test_playback_engine_nonblocking_broadcast_and_400s_advancement():
+    import asyncio
+    from backend.services.playback_engine import PlaybackEngine
+
+    class HangingSocket:
+        client_state = __import__("starlette.websockets").websockets.WebSocketState.CONNECTED
+
+        async def send_text(self, _msg: str):
+            await asyncio.sleep(10.0)
+
+    engine = PlaybackEngine()
+    engine.active_connections.add(HangingSocket())
+    await engine.control("play", target_index=4000, speed=10.0)
+    await asyncio.sleep(1.35)
+    state = await engine.control("pause")
+    # Hanging client must be evicted without freezing playback at 400s
+    assert len(engine.active_connections) == 0
+    assert state.current_index > 4015
+    assert state.telemetry is not None
+    assert state.telemetry.relative_time_s > 401.5

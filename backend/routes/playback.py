@@ -1,5 +1,6 @@
 """Playback controls and WebSocket telemetry streaming router."""
 
+import asyncio
 import json
 import logging
 from fastapi import APIRouter, HTTPException, WebSocket, WebSocketDisconnect
@@ -44,14 +45,17 @@ async def websocket_playback_stream(websocket: WebSocket):
     await playback_engine.register_ws(websocket)
     try:
         while True:
-            # Listen for client-side control commands sent over WebSocket
+            # Listen for client-side control commands and keepalive pings over WebSocket
             text_data = await websocket.receive_text()
             try:
                 cmd = json.loads(text_data)
                 action = cmd.get("action")
+                if action == "ping":
+                    await asyncio.wait_for(websocket.send_text(json.dumps({"type": "pong"})), timeout=1.5)
+                    continue
                 target_idx = cmd.get("target_index")
                 speed = cmd.get("speed_multiplier")
-                if action:
+                if action in ("play", "pause", "stop", "reset", "step", "step_back", "seek"):
                     state = await playback_engine.control(action=action, target_index=target_idx, speed=speed)
                     await playback_engine.broadcast(state.model_dump())
             except Exception as ex:
